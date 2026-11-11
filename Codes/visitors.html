@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Omari.to — Visitor Logs (Admin)</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #0B0B0B;
+            color: #EDEDED;
+            font-family: 'Segoe UI', Tahoma, sans-serif;
+            padding: 24px;
+            min-height: 100vh;
+        }
+        h1 {
+            font-family: Georgia, 'Times New Roman', serif;
+            color: #D9BD78;
+            font-size: 22px;
+            margin-bottom: 4px;
+        }
+        .sub { color: #888; font-size: 13px; margin-bottom: 18px; }
+        .toolbar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; align-items: center; }
+        .toolbar input {
+            background: #151515; border: 1px solid rgba(217,189,120,0.35); color: #fff;
+            padding: 10px 14px; border-radius: 8px; font-size: 14px; min-width: 260px;
+        }
+        .toolbar button {
+            background: linear-gradient(135deg, #D9BD78, #b99a4e); border: none; color: #0B0B0B;
+            padding: 10px 20px; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 14px;
+        }
+        .toolbar button.ghost { background: #151515; color: #D9BD78; border: 1px solid rgba(217,189,120,0.35); }
+        .msg { font-size: 13px; color: #f66; margin-bottom: 12px; min-height: 16px; }
+        .count { color: #D9BD78; font-size: 13px; margin-left: auto; }
+        .tablewrap { overflow-x: auto; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; }
+        table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 1100px; }
+        th {
+            background: #151515; color: #D9BD78; text-align: left; padding: 10px 12px;
+            font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; white-space: nowrap;
+            position: sticky; top: 0;
+        }
+        td { padding: 9px 12px; border-top: 1px solid rgba(255,255,255,0.05); white-space: nowrap; }
+        tr:hover td { background: rgba(217,189,120,0.04); }
+        .badge {
+            display: inline-block; padding: 2px 8px; border-radius: 20px; font-size: 10.5px; font-weight: 700;
+        }
+        .badge.login { background: rgba(217,189,120,0.15); color: #D9BD78; }
+        .badge.visit { background: rgba(255,255,255,0.08); color: #aaa; }
+        .badge.gps { background: rgba(80,200,120,0.15); color: #6fd598; }
+        .badge.ip { background: rgba(90,160,255,0.15); color: #7fb3ff; }
+        .muted { color: #666; }
+        a.map { color: #7fb3ff; text-decoration: none; }
+        .ua { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+    </style>
+</head>
+<body>
+    <h1>Visitor / Login Logs</h1>
+    <p class="sub">Har login aur visit ki: ID, user, IP, city, country, latitude, longitude, altitude, timezone, device — sab kuch. MAC address browser deta hi nahi (impossible), isliye woh column nahi hai.</p>
+
+    <div class="toolbar">
+        <input type="password" id="keyInput" placeholder="Admin key (default: omarito-admin-2026)">
+        <button onclick="loadLogs()">Load Logs</button>
+        <button class="ghost" onclick="refresh()">Refresh</button>
+        <label style="font-size:13px;color:#888;">
+            <input type="checkbox" id="autoRefresh"> Auto refresh (10s)
+        </label>
+        <span class="count" id="countLbl"></span>
+    </div>
+    <div class="msg" id="msg"></div>
+
+    <div class="tablewrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>#</th><th>Time</th><th>Reason</th><th>User</th><th>Email</th>
+                    <th>IP</th><th>City</th><th>Region</th><th>Country</th>
+                    <th>Latitude</th><th>Longitude</th><th>Altitude</th><th>Accuracy</th>
+                    <th>Geo</th><th>Timezone</th><th>Screen</th><th>Language</th><th>Device / Browser</th>
+                </tr>
+            </thead>
+            <tbody id="tbody">
+                <tr><td colspan="18" class="muted" style="text-align:center;padding:30px;">
+                    Admin key daal ke "Load Logs" dabao
+                </td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <script>
+        var tbody = document.getElementById('tbody');
+        var msg = document.getElementById('msg');
+        var countLbl = document.getElementById('countLbl');
+        var keyInput = document.getElementById('keyInput');
+        var autoBox = document.getElementById('autoRefresh');
+
+        // Key localStorage mein yaad rakho
+        var savedKey = '';
+        try { savedKey = localStorage.getItem('omarito_admin_key') || ''; } catch (e) { }
+        if (savedKey) { keyInput.value = savedKey; loadLogs(); }
+
+        keyInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') loadLogs(); });
+        autoBox.addEventListener('change', function () {
+            if (autoBox.checked) { refresh(); var t = setInterval(function () { if (autoBox.checked) refresh(); else clearInterval(t); }, 10000); }
+        });
+
+        function esc(s) {
+            return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+            });
+        }
+
+        async function loadLogs() {
+            var key = keyInput.value.trim();
+            if (!key) { msg.textContent = 'Admin key daalo pehle.'; return; }
+            try { localStorage.setItem('omarito_admin_key', key); } catch (e) { }
+            msg.textContent = 'Loading...';
+            try {
+                var res = await fetch('/api/track/logins?key=' + encodeURIComponent(key) + '&limit=500');
+                var data = await res.json();
+                if (!data.success) {
+                    msg.textContent = data.error || 'Load failed';
+                    return;
+                }
+                msg.textContent = '';
+                countLbl.textContent = data.count + ' logs';
+                if (!data.logs.length) {
+                    tbody.innerHTML = '<tr><td colspan="18" class="muted" style="text-align:center;padding:30px;">Abhi koi log nahi — koi login/page visit pe yahan aayega</td></tr>';
+                    return;
+                }
+                tbody.innerHTML = data.logs.map(function (l, i) {
+                    var time = l.createdAt ? new Date(l.createdAt).toLocaleString() : '—';
+                    var user = l.username || (l.userId ? String(l.userId) : '—');
+                    var hasCoords = l.latitude != null && l.longitude != null;
+                    var coords = hasCoords ? (l.latitude.toFixed(5) + ', ' + l.longitude.toFixed(5)) : '—';
+                    var mapLink = hasCoords
+                        ? ' <a class="map" target="_blank" href="https://maps.google.com/?q=' + l.latitude + ',' + l.longitude + '">map</a>'
+                        : '';
+                    var alt = (l.altitude != null ? l.altitude + ' m' : '—');
+                    var acc = (l.accuracy != null ? '±' + Math.round(l.accuracy) + ' m' : '—');
+                    return '<tr>'
+                        + '<td class="muted">' + (i + 1) + '</td>'
+                        + '<td>' + esc(time) + '</td>'
+                        + '<td><span class="badge ' + esc(l.reason) + '">' + esc(l.reason || 'visit') + '</span></td>'
+                        + '<td>' + esc(user) + '</td>'
+                        + '<td>' + esc(l.email || '—') + '</td>'
+                        + '<td>' + esc(l.ip || '—') + '</td>'
+                        + '<td>' + esc(l.city || '—') + '</td>'
+                        + '<td>' + esc(l.region || '—') + '</td>'
+                        + '<td>' + esc(l.country || '—') + '</td>'
+                        + '<td>' + coords + mapLink + '</td>'
+                        + '<td>' + (hasCoords ? l.longitude.toFixed(5) : '—') + '</td>'
+                        + '<td>' + alt + '</td>'
+                        + '<td>' + acc + '</td>'
+                        + '<td><span class="badge ' + esc(l.geoSource || 'none') + '">' + esc(l.geoSource || 'none') + '</span></td>'
+                        + '<td>' + esc(l.timezone || '—') + '</td>'
+                        + '<td>' + esc(l.screen || '—') + '</td>'
+                        + '<td>' + esc(l.language || '—') + '</td>'
+                        + '<td class="ua" title="' + esc(l.userAgent) + '">' + esc((l.userAgent || '—').slice(0, 60)) + '</td>'
+                        + '</tr>';
+                }).join('');
+            } catch (err) {
+                msg.textContent = 'Network error: ' + err.message;
+            }
+        }
+
+        function refresh() { if (keyInput.value.trim()) loadLogs(); }
+    </script>
+</body>
+</html>
