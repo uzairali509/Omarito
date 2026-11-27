@@ -257,6 +257,215 @@ async function fetchVideosByProfile(handle) {
     }
 }
 
+// Token-free mirror fallback (www.tikwm.com user/posts).
+// Apify dono modes se kuch nahi de to ye chalta hai. Kuch IPs (khaas kar
+// residential/gharelu connections) par Cloudflare pass hota hai aur poori
+// video list mil jati hai; blocked IPs par ye gracefully [] deta hai aur
+// DB ka purana real data waise hi serve hota rahega.
+async function fetchVideosByMirror(handle, limit = 50) {
+    try {
+        console.log(`[Mirror] Fetching TikTok profile videos for @${handle} via tikwm (paginated)...`);
+
+        // Cursor pagination — har page ~50 videos, jab tak hasMore hai (max
+        // 20 pages = ~1000 videos). Purane version sirf PEHLA page leta tha
+        // is liye profile ki purani videos DB mein kabhi aati hi nahi thin.
+        const rawItems = [];
+        let cursor = 0;
+        for (let page = 0; page < 20; page++) {
+            const res = await axios.get(
+                "https://www.tikwm.com/api/user/posts",
+                {
+                    params: { unique_id: handle, count: limit, cursor },
+                    headers: {
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+                        Accept: "application/json"
+                    },
+                    timeout: 20000
+                }
+            );
+
+            const data = res.data;
+            const list = data && data.code === 0 && data.data && Array.isArray(data.data.videos)
+                ? data.data.videos
+                : null;
+
+            if (!list || list.length === 0) break;
+
+            rawItems.push(...list);
+            console.log(`[Mirror]   page ${page + 1}: +${list.length} videos (total ${rawItems.length})`);
+
+            const hasMore = Boolean(data.data.hasMore);
+            const nextCursor = Number(data.data.cursor);
+            if (!hasMore || !isFinite(nextCursor) || nextCursor <= cursor) break;
+            cursor = nextCursor;
+            // tikwm free tier ~1 req/sec — courtesy delay
+            await new Promise(r => setTimeout(r, 800));
+        }
+
+        if (rawItems.length === 0) {
+            console.log(`[Mirror] tikwm did not return a video list for @${handle}`);
+            return [];
+        }
+
+        const items = rawItems;
+
+        const normalized = items.map(item => {
+            const videoId = String(item.video_id || item.id || "");
+            if (!videoId) return null;
+
+            const author = item.author || {};
+            const play = item.play || "";
+            // tikwm kabhi relative path (/video/...) deta hai, kabhi poori URL
+            const playUrl = play && !/^https?:\/\//.test(play)
+                ? "https://www.tikwm.com" + play
+                : play;
+
+            return {
+                videoId,
+                creator: detectCreator({
+                    authorMeta: {
+                        name: (author.unique_id || "").toLowerCase(),
+                        nickName: (author.nickname || "").toLowerCase()
+                    }
+                }),
+                username: author.unique_id || handle,
+                title: item.title || "",
+                description: item.title || "",
+                thumbnail: item.origin_cover || item.cover || "",
+                playUrl,
+                webVideoUrl: `https://www.tiktok.com/@${handle}/video/${videoId}`,
+                musicName: (item.music_info && item.music_info.title) || "",
+                musicAuthor: (item.music_info && item.music_info.author) || "",
+                duration: Number(item.duration || 0),
+                views: Number(item.play_count || 0),
+                likes: Number(item.digg_count || 0),
+                comments: Number(item.comment_count || 0),
+                shares: Number(item.share_count || 0),
+                saves: Number(item.collect_count || 0),
+                hashtags: [],
+                avatar: author.avatar || "",
+                verified: Boolean(author.verified),
+                videoLanguage: "",
+                country: item.region || "",
+                createTime: item.create_time
+                    ? new Date(Number(item.create_time) * 1000)
+                    : new Date(),
+                source: "tikwm-mirror",
+                isTrending: false,
+                isActive: true
+            };
+        }).filter(Boolean);
+
+        console.log(`[Mirror] Fetched ${normalized.length} videos for @${handle}`);
+        return normalized;
+    } catch (err) {
+        const status = err.response ? err.response.status : "";
+        console.log(`[Mirror] tikwm fetch failed${status ? " (HTTP " + status + ")" : ""}: ${err.message}`);
+        return [];
+    }
+}
+
+// Token-free LAST fallback: khud tiktok.com profile page scrape.
+// Residential/gharelu IPs (jaise ghar ki Windows machine) par TikTok page
+// normally khul jata hai (browser mein bilkul isi tarah khulta hai) aur
+// page ke andar __UNIVERSAL_DATA_FOR_REHYDRATION__ script mein profile
+// stats + pehli videos ka JSON hota hai. Datacenter IPs par Cloudflare
+// 302/challenge de sakta hai — phir ye gracefully [] deta hai.
+async function fetchVideosByDirectScrape(handle, limit = 20) {
+    try {
+        console.log(`[Direct] Scraping tiktok.com/@${handle} page JSON...`);
+
+        const res = await axios.get(`https://www.tiktok.com/@${handle}`, {
+            headers: {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+                "Accept-Language": "en-US,en;q=0.9",
+                Accept: "text/html,application/xhtml+xml",
+                Referer: "https://www.tiktok.com/"
+            },
+            timeout: 25000,
+            maxRedirects: 5
+        });
+
+        const html = String(res.data || "");
+        const m = html.match(
+            /<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application\/json">(.*?)<\/script>/
+        );
+        if (!m) {
+            console.log("[Direct] UNIVERSAL_DATA JSON nahi mila (WAF/challenge page aaya hoga)");
+            return [];
+        }
+
+        const data = JSON.parse(m[1]);
+        const scope = (data && data.__DEFAULT_SCOPE__) || {};
+        // Profile page ke mukhtalif versions mein itemList alag keys par hota hai
+        const detail = scope["webapp.user-detail"] || {};
+        const userPage = scope["webapp.user-page"] || {};
+        const items = detail.itemList || userPage.itemList || [];
+
+        if (!Array.isArray(items) || items.length === 0) {
+            console.log("[Direct] itemList khali hai (page par videos embed nahi hue)");
+            return [];
+        }
+
+        const normalized = items.slice(0, limit).map(item => {
+            const videoId = String(item.id || "");
+            if (!videoId) return null;
+
+            // Allowlist guard — author isi handle ka hona chahiye
+            const authorId = String(
+                (item.author && item.author.uniqueId) || ""
+            ).toLowerCase();
+            if (authorId && authorId !== handle) return null;
+
+            const v = item.video || {};
+            const s = item.stats || {};
+            const author = item.author || {};
+
+            return {
+                videoId,
+                creator: detectCreator({
+                    authorMeta: {
+                        name: authorId,
+                        nickName: String(author.nickname || "").toLowerCase()
+                    }
+                }),
+                username: authorId || handle,
+                title: item.desc || "",
+                description: item.desc || "",
+                thumbnail: v.originCover || v.cover || v.dynamicCover || "",
+                playUrl: v.playAddr || "",
+                webVideoUrl: `https://www.tiktok.com/@${handle}/video/${videoId}`,
+                musicName: (item.music && item.music.title) || "",
+                musicAuthor: (item.music && item.music.authorName) || "",
+                duration: Number(v.duration || 0),
+                views: Number(s.playCount || 0),
+                likes: Number(s.diggCount || 0),
+                comments: Number(s.commentCount || 0),
+                shares: Number(s.shareCount || 0),
+                saves: Number(s.collectCount || 0),
+                hashtags: (item.desc || "").match(/#[\p{L}\p{N}_]+/gu) || [],
+                avatar: author.avatarLarger || author.avatarMedium || "",
+                verified: Boolean(author.verified),
+                videoLanguage: "",
+                country: item.locationCreated || "",
+                createTime: item.createTime
+                    ? new Date(Number(item.createTime) * 1000)
+                    : new Date(),
+                source: "direct-scrape",
+                isTrending: false,
+                isActive: true
+            };
+        }).filter(Boolean);
+
+        console.log(`[Direct] Scraped ${normalized.length} videos for @${handle}`);
+        return normalized;
+    } catch (err) {
+        const status = err.response ? err.response.status : "";
+        console.log(`[Direct] tiktok.com scrape failed${status ? " (HTTP " + status + ")" : ""}: ${err.message}`);
+        return [];
+    }
+}
+
 // Core sync function that can be called programmatically
 async function syncVideosCore(options = {}) {
     const { disconnectAfter = true } = options;
@@ -271,12 +480,29 @@ async function syncVideosCore(options = {}) {
         for (const handle of ALLOWED_USERNAMES) {
             // Try search mode first (finds more recent videos)
             const searchVideos = await fetchVideosBySearch(handle, 50);
-            
+
             // Also try profile mode as fallback
             const profileVideos = await fetchVideosByProfile(handle);
-            
+
             // Combine and deduplicate
-            const combined = [...searchVideos, ...profileVideos];
+            let combined = [...searchVideos, ...profileVideos];
+
+            // Apify se kuch nahi mila (token expire / quota khatam / API down)?
+            // To token-free tikwm mirror fallback try karo — real data hi aata
+            // hai, invent kuch nahi hota. Blocked IP par [] aur aage barh jata hai.
+            if (combined.length === 0) {
+                const mirrorVideos = await fetchVideosByMirror(handle, 50);
+                combined = [...combined, ...mirrorVideos];
+            }
+
+            // Aakhri fallback: khud tiktok.com profile page scrape — ghar ke
+            // residential IPs par ye aksar chal jata hai (Apify aur mirror dono
+            // fail hon to bhi videos aati rehti hain).
+            if (combined.length === 0) {
+                const directVideos = await fetchVideosByDirectScrape(handle, 20);
+                combined = [...combined, ...directVideos];
+            }
+
             for (const video of combined) {
                 if (!seenVideoIds.has(video.videoId)) {
                     seenVideoIds.add(video.videoId);

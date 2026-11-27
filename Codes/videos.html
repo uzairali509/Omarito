@@ -280,6 +280,66 @@
         .shorts-card iframe {
             height: 550px;
         }
+        /* ===== BY YEAR sections (Year menu → name click) ===== */
+        .year-heading {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin: 34px 0 6px;
+            font-family: 'Playfair Display', serif;
+            font-size: clamp(1.4rem, 3.5vw, 2rem);
+            color: #FF9F1C;
+        }
+        .year-heading .year-count {
+            font-family: 'Poppins', sans-serif;
+            font-size: .8rem;
+            font-weight: 500;
+            color: #bbb;
+            background: rgba(255, 159, 28, .12);
+            border: 1px solid rgba(255, 159, 28, .35);
+            border-radius: 999px;
+            padding: 3px 12px;
+        }
+        .year-heading .year-line { flex: 1; height: 1px; background: linear-gradient(90deg, rgba(255,159,28,.5), transparent); }
+
+        /* ===== SPECIAL EVENTS chips (Events menu → name click) ===== */
+        .event-chips {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
+            margin: 18px 0 8px;
+        }
+        .event-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 9px 18px;
+            background: rgba(255, 255, 255, .05);
+            border: 1px solid rgba(255, 159, 28, .35);
+            border-radius: 999px;
+            color: #eee;
+            font-family: 'Poppins', sans-serif;
+            font-size: .92rem;
+            cursor: pointer;
+            transition: all .2s ease;
+        }
+        .event-chip:hover { background: rgba(255, 159, 28, .18); transform: translateY(-2px); }
+        .event-chip.active { background: #FF9F1C; color: #000; font-weight: 600; border-color: #FF9F1C; }
+        .event-chip .chip-count {
+            font-size: .75rem;
+            background: rgba(0, 0, 0, .35);
+            border-radius: 999px;
+            padding: 2px 9px;
+        }
+        .event-chip.active .chip-count { background: rgba(0, 0, 0, .25); color: #000; }
+
+        .group-empty-note {
+            text-align: center;
+            color: #999;
+            font-family: 'Poppins', sans-serif;
+            padding: 26px 10px;
+        }
     </style>
 </head>
 
@@ -401,6 +461,8 @@
         <div class="tabs">
             <button id="videosBtn" class="active" onclick="showVideos(event)">Videos</button>
             <button id="shortsBtn" onclick="showShorts(event)">Shorts</button>
+            <button id="byYearBtn" onclick="showByYear(event)">By Year</button>
+            <button id="eventsBtn" onclick="showEvents(event)">Events</button>
         </div>
 
         <div class="video-section" id="videosSection">
@@ -424,6 +486,21 @@
             <div id="scrollSentinel" style="height: 1px; margin: 20px 0;"></div>
             <div id="shortsLoader" class="loader">Loading TikTok Videos...</div>
             <button id="loadMoreBtn" class="load-more-btn" style="display: none; margin: 20px auto; padding: 12px 30px; background: #FF9F1C; border: none; border-radius: 25px; color: #000; font-weight: 600; cursor: pointer;" onclick="loadMoreShorts()">Load More Videos</button>
+        </div>
+
+        <!-- BY YEAR SECTION — Year menu → name click par ye section khulta hai:
+             account ki sari videos (TikTok + YouTube) year-wise sections mein -->
+        <div class="video-section" id="yearSection" style="display: none;">
+            <div class="row-title" id="yearTitle">Videos By Year</div>
+            <div id="yearGroups"></div>
+        </div>
+
+        <!-- SPECIAL EVENTS SECTION — Events menu → name click par event chips
+             (Halloween / New Year / ...) → chip click par us event ki videos -->
+        <div class="video-section" id="eventSection" style="display: none;">
+            <div class="row-title" id="eventTitle">Special Events</div>
+            <div id="eventChips" class="event-chips"></div>
+            <div id="eventGrid"></div>
         </div>
 
     </section>
@@ -579,9 +656,11 @@
             document.querySelectorAll(".tabs button").forEach(btn => btn.classList.remove("active"));
             event.target.classList.add("active");
 
-            // Show Videos, Hide Shorts
+            // Show Videos, Hide Shorts + Year/Event sections
             document.getElementById("videosSection").style.display = "block";
             document.getElementById("shortsSection").style.display = "none";
+            document.getElementById("yearSection").style.display = "none";
+            document.getElementById("eventSection").style.display = "none";
 
             const grid = document.getElementById("videoGrid");
 
@@ -655,7 +734,81 @@
                 });
             }
 
-            fetch(`${API_BASE}/youtube-video-details?ids=${encodeURIComponent(videoIds.join(','))}`)
+            // ============ CHANNEL-SCRAPE FIRST — channel ki SARI videos ========
+            // Backend /youtube-channel-videos @Omari_to ke /videos aur /shorts
+            // tabs scrape karta hai (30 regular + ~48 shorts, 30-min cache) aur
+            // YOUTUBE_API_KEY ke bina bhi chalta hai. Pehle jab .env mein key
+            // nahi hoti thi to Videos tab sirf khaali cards ("Loading...") dikhta
+            // tha — ye us bug ka asli fix hai. Scrape fail ho to neeche wala
+            // purana flow (API details → DB → manual fallback) chalta hai.
+            function renderChannelCards(videos) {
+                videos.forEach(item => {
+                    const card = document.createElement("div");
+                    card.className = "card";
+                    card.dataset.ytId = item.id;
+                    const badge = item.duration
+                        ? `<span class="duration-badge">${item.duration}</span>`
+                        : (item.isShort ? `<span class="duration-badge" style="background:#ff2c55;">Short</span>` : "");
+                    card.innerHTML = `
+                        <div class="card-thumb">
+                            <img src="${item.thumbnail}" alt="thumbnail" loading="lazy">
+                            ${badge}
+                        </div>
+                        <div class="card-body">
+                            <div class="card-title">${item.title}</div>
+                            <div class="card-creator">Omari_to${item.viewsText ? " • " + item.viewsText + " views" : ""}${item.publishedText ? " • " + item.publishedText : ""}</div>
+                            <div class="card-stats">
+                                <span>👁 ${item.viewsText || "—"}</span>
+                                <span>❤ —</span>
+                            </div>
+                        </div>
+                        <div class="card-overlay">
+                            <div class="ov-title">STATISTICS</div>
+                            <div class="ov-row"><span>Views</span><span>${item.viewsText || "—"}</span></div>
+                            <div class="ov-row"><span>Published</span><span>${item.publishedText || "—"}</span></div>
+                            <div class="ov-row"><span>Duration</span><span>${item.duration || (item.isShort ? "—" : "—")}</span></div>
+                            <div class="ov-play">▶ Watch Now</div>
+                        </div>
+                    `;
+                    // Click -> dedicated player page (shorts IDs bhi embed par chalte hain)
+                    card.onclick = () => {
+                        window.location.href = `/Codes/player.html?type=youtube&id=${encodeURIComponent(item.id)}`;
+                    };
+                    grid.appendChild(card);
+                });
+            }
+
+            // Agar .env mein YOUTUBE_API_KEY mojood hai to scraped cards ki
+            // exact stats (views/likes/comments) background mein update karo —
+            // key na ho to ye chupchaan skip ho jata hai, scraped text hi rehta hai.
+            function enrichChannelStats(videos) {
+                const ids = videos.map(v => v.id);
+                for (let i = 0; i < ids.length; i += 50) {
+                    const batch = ids.slice(i, i + 50);
+                    fetch(`${API_BASE}/youtube-video-details?ids=${encodeURIComponent(batch.join(','))}`)
+                        .then(res => res.ok ? res.json() : Promise.reject(new Error("HTTP " + res.status)))
+                        .then(data => {
+                            (data.items || []).forEach(item => {
+                                const card = grid.querySelector(`[data-yt-id="${item.id}"]`);
+                                if (!card) return;
+                                const views = Number(item.statistics && item.statistics.viewCount) || 0;
+                                const likes = Number(item.statistics && item.statistics.likeCount) || 0;
+                                const comments = Number(item.statistics && item.statistics.commentCount) || 0;
+                                const stats = card.querySelectorAll(".card-stats span");
+                                if (stats[0]) stats[0].textContent = `👁 ${formatStat(views)}`;
+                                if (stats[1]) stats[1].textContent = `❤ ${formatStat(likes)}`;
+                                const rows = card.querySelectorAll(".ov-row span:last-child");
+                                if (rows[0]) rows[0].textContent = formatStat(views);
+                                if (rows[1]) rows[1].textContent = formatStat(likes);
+                                if (rows[2]) rows[2].textContent = comments ? formatStat(comments) : "—";
+                            });
+                        })
+                        .catch(() => { /* key nahi hai — scraped text hi theek hai */ });
+                }
+            }
+
+            function startLegacyYouTubeFlow() {
+                fetch(`${API_BASE}/youtube-video-details?ids=${encodeURIComponent(videoIds.join(','))}`)
                 .then(res => {
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
                     return res.json();
@@ -703,6 +856,25 @@
                             // Final fallback: render manual videos with basic info
                             renderManualVideosFallback();
                         });
+                });
+            }
+
+            fetch(`${API_BASE}/youtube-channel-videos?creator=${encodeURIComponent(selectedCharacter)}`)
+                .then(res => {
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    return res.json();
+                })
+                .then(data => {
+                    if (data && data.success && Array.isArray(data.videos) && data.videos.length > 0) {
+                        renderChannelCards(data.videos);
+                        enrichChannelStats(data.videos);
+                    } else {
+                        startLegacyYouTubeFlow();
+                    }
+                })
+                .catch(err => {
+                    console.error("Channel scrape endpoint failed, legacy flow:", err);
+                    startLegacyYouTubeFlow();
                 });
 
             // Final fallback: render manual videos with placeholder data when both APIs fail
@@ -914,6 +1086,8 @@
 
             document.getElementById("videosSection").style.display = "none";
             document.getElementById("shortsSection").style.display = "block";
+            document.getElementById("yearSection").style.display = "none";
+            document.getElementById("eventSection").style.display = "none";
 
             const shortsGrid = document.getElementById("shortsGrid");
             const shortsLoader = document.getElementById("shortsLoader");
@@ -1077,8 +1251,254 @@
             }
         };
 
-        // DEFAULT LOAD: creator filter ho toh Shorts tab (TikTok videos), warna Videos tab (YouTube)
-        if (hasCreatorFilter) {
+        // ==================== BY YEAR + SPECIAL EVENTS VIEWS ====================
+        // Year menu → name click (?group=year) aur Events menu → name click
+        // (?group=event) yahan handle hota hai. Dono views me account ki SARI
+        // videos (TikTok DB + YouTube channel scrape) use hoti hain — sab REAL
+        // data, kuch bhi invent nahi hota.
+
+        // (A) Ek dafa creator ki sari videos fetch karo (cached) — TikTok (DB,
+        //     saare pages) + YouTube (channel scrape endpoint)
+        let _creatorVideosCache = null;
+        async function fetchCreatorVideos() {
+            if (_creatorVideosCache) return _creatorVideosCache;
+            const handle = currentCreator.tiktokUsername;
+            const ytCreator = selectedCharacter || "omar";
+
+            // TikTok: saare pages (limit=100, max 5 calls = 500 videos)
+            const tiktokVideos = [];
+            try {
+                for (let page = 1; page <= 5; page++) {
+                    const res = await fetch(`${API_BASE}/tiktok-grid-videos?username=${encodeURIComponent(handle)}&page=${page}&limit=100`);
+                    const data = await res.json();
+                    const list = (data && data.success && Array.isArray(data.videos)) ? data.videos : [];
+                    tiktokVideos.push(...list);
+                    if (list.length < 100) break;
+                }
+            } catch (e) { console.error("[Year/Event] TikTok fetch error:", e); }
+
+            // YouTube: channel scrape (30 regular + ~48 shorts)
+            let youtubeVideos = [];
+            try {
+                const res = await fetch(`${API_BASE}/youtube-channel-videos?creator=${encodeURIComponent(ytCreator)}`);
+                const data = await res.json();
+                if (data && data.success && Array.isArray(data.videos)) youtubeVideos = data.videos;
+            } catch (e) { console.error("[Year/Event] YouTube fetch error:", e); }
+
+            // SAFETY: agar dono fetch khaali aaye (server band tha / network
+            // glitch) to EMPTY result cache nahi hota — warna ye view reload
+            // tak khaali reh jata. Khaali ho to agli call dobara koshish karegi.
+            if (tiktokVideos.length > 0 || youtubeVideos.length > 0) {
+                _creatorVideosCache = { tiktokVideos, youtubeVideos };
+            }
+            return { tiktokVideos, youtubeVideos };
+        }
+
+        // (B) YouTube card builder (By Year / Events views ke liye) — YouTube
+        //     card style, click → player page
+        function buildYouTubeCard(item) {
+            const card = document.createElement("div");
+            card.className = "card";
+            const badge = item.duration
+                ? `<span class="duration-badge">${item.duration}</span>`
+                : (item.isShort ? `<span class="duration-badge" style="background:#ff2c55;">Short</span>` : "");
+            card.innerHTML = `
+                <div class="card-thumb">
+                    <img src="${item.thumbnail}" alt="thumbnail" loading="lazy">
+                    ${badge}
+                </div>
+                <div class="card-body">
+                    <div class="card-title">${item.title}</div>
+                    <div class="card-creator">▶ YouTube · Omari_to${item.viewsText ? " • " + item.viewsText + " views" : ""}</div>
+                    <div class="card-stats">
+                        <span>👁 ${item.viewsText || "—"}</span>
+                        <span>📅 ${item.publishedText || "—"}</span>
+                    </div>
+                </div>
+                <div class="card-overlay">
+                    <div class="ov-title">STATISTICS</div>
+                    <div class="ov-row"><span>Views</span><span>${item.viewsText || "—"}</span></div>
+                    <div class="ov-row"><span>Published</span><span>${item.publishedText || "—"}</span></div>
+                    <div class="ov-row"><span>Duration</span><span>${item.duration || "—"}</span></div>
+                    <div class="ov-play">▶ Watch Now</div>
+                </div>
+            `;
+            card.onclick = () => {
+                window.location.href = `/Codes/player.html?type=youtube&id=${encodeURIComponent(item.id)}`;
+            };
+            return card;
+        }
+
+        // (C) YouTube ka publish year publishedText ("1mo ago") se approximate
+        //     nikalte hain — exact date API key ke bina available nahi hoti.
+        //     Units: s/m/h/d/w/mo/y (mo=month, y=year) — "mo" ko "m" (minute)
+        //     se pehle check karna zaroori hai warna 1mo = 1 minute ho jata!
+        function youtubeYear(item) {
+            const txt = String(item.publishedText || "");
+            const m = txt.match(/(\d+)\s*(seconds?|minutes?|hours?|days?|weeks?|months?|years?|sec|min|hr|mo|w|d|y|m|h|s)\s*ago/i);
+            if (!m) return null;
+            const n = Number(m[1]);
+            const u = m[2].toLowerCase();
+            const mins = { second: 1 / 60, sec: 1 / 60, s: 1 / 60, minute: 1, min: 1, m: 1,
+                hour: 60, hr: 60, h: 60, day: 1440, d: 1440, week: 10080, w: 10080,
+                month: 43800, mo: 43800, months: 43800, year: 525600, y: 525600, years: 525600 }[u];
+            if (!mins) return null;
+            return new Date(Date.now() - n * mins * 60000).getFullYear();
+        }
+
+        // (D) TikTok ka exact year DB createTime se (asli upload date)
+        function tiktokYear(video) {
+            if (!video.createTime) return null;
+            const d = new Date(video.createTime);
+            return isNaN(d.getTime()) ? null : d.getFullYear();
+        }
+
+        // (E) Tab UI switch helper — 4 sections me se sirf ek zinda
+        function switchTab(btnId, sectionId) {
+            document.querySelectorAll(".tabs button").forEach(btn => btn.classList.remove("active"));
+            const btn = document.getElementById(btnId);
+            if (btn) btn.classList.add("active");
+            ["videosSection", "shortsSection", "yearSection", "eventSection"].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.style.display = (id === sectionId) ? "block" : "none";
+            });
+        }
+
+        // (F) BY YEAR VIEW — year-wise sections (2026 → 2025 → ...), har section
+        //     me us saal ki videos (TikTok exact year, YouTube approximate)
+        async function showByYear(eventObj) {
+            switchTab("byYearBtn", "yearSection");
+            if (eventObj && eventObj.target && eventObj.target.classList) eventObj.target.classList.add("active");
+
+            const wrap = document.getElementById("yearGroups");
+            document.getElementById("yearTitle").innerText = currentCreator.name + " - Videos By Year";
+            wrap.innerHTML = `<div class="group-empty-note">Loading videos by year...</div>`;
+
+            const { tiktokVideos, youtubeVideos } = await fetchCreatorVideos();
+
+            // Year → {tiktok: [], youtube: []}
+            const byYear = new Map();
+            const bump = (y) => { if (!byYear.has(y)) byYear.set(y, { tiktok: [], youtube: [] }); return byYear.get(y); };
+            tiktokVideos.forEach(v => {
+                const y = tiktokYear(v);
+                if (y) bump(y).tiktok.push(v);
+            });
+            youtubeVideos.forEach(v => {
+                const y = youtubeYear(v);
+                if (y) bump(y).youtube.push(v);
+            });
+
+            // Newest year first
+            const years = [...byYear.keys()].sort((a, b) => b - a);
+            if (years.length === 0) {
+                wrap.innerHTML = `<div class="group-empty-note">Is account ki videos abhi sync nahi huin — Shorts tab se Refresh/Sync chalayen.</div>`;
+                return;
+            }
+
+            wrap.innerHTML = "";
+            years.forEach(y => {
+                const group = byYear.get(y);
+                const total = group.tiktok.length + group.youtube.length;
+                const heading = document.createElement("h2");
+                heading.className = "year-heading";
+                heading.innerHTML = `<span>${y}</span><span class="year-count">${total} video${total > 1 ? "s" : ""}</span><span class="year-line"></span>`;
+                wrap.appendChild(heading);
+
+                const grid = document.createElement("div");
+                grid.className = "video-grid";
+                group.youtube.forEach(item => grid.appendChild(buildYouTubeCard(item)));
+                group.tiktok.forEach(v => { const c = buildShortsCard(v); if (c) grid.appendChild(c); });
+                wrap.appendChild(grid);
+            });
+        }
+
+        // (G) EVENTS list — keyword matching REAL video title/description/hashtags
+        //     par hoti hai; count 0 wale events chip mein show nahi hote
+        const EVENT_KEYWORDS = [
+            { name: "Halloween",        icon: "🎃", kw: ["halloween", "spooky", "pumpkin"] },
+            { name: "Christmas",        icon: "🎄", kw: ["christmas", "xmas", "santa", "jingle"] },
+            { name: "New Year",         icon: "🎆", kw: ["new year", "newyear", "firework"] },
+            { name: "Ramadan",          icon: "🌙", kw: ["ramadan", "iftar", "roza"] },
+            { name: "Eid",              icon: "🕌", kw: ["eid", "chand raat"] },
+            { name: "Independence Day", icon: "🎉", kw: ["independence", "azadi", "14 august", "jashn", "flag"] },
+            { name: "Birthday",         icon: "🎂", kw: ["birthday", "happy bday"] },
+            { name: "Valentine",        icon: "💘", kw: ["valentine", "14 february"] },
+            { name: "Qatar Trip",       icon: "🇶🇦", kw: ["qatar", "doha"] },
+            { name: "Food / Chef",      icon: "🧑‍🍳", kw: ["food", "recipe", "chef", "cook"] },
+            { name: "Music / Song",     icon: "🎵", kw: ["song", "music", "official", "lyrics", "remix"] }
+        ];
+
+        // (H) EVENTS VIEW — pehle event chips (counts ke saath), click par us
+        //     event ki videos (TikTok + YouTube dono)
+        let _activeEvent = "__all__";
+        async function showEvents(eventObj) {
+            switchTab("eventsBtn", "eventSection");
+            if (eventObj && eventObj.target && eventObj.target.classList) eventObj.target.classList.add("active");
+
+            const chipsWrap = document.getElementById("eventChips");
+            const gridWrap = document.getElementById("eventGrid");
+            document.getElementById("eventTitle").innerText = currentCreator.name + " - Special Events";
+            gridWrap.innerHTML = `<div class="group-empty-note">Loading events...</div>`;
+
+            const { tiktokVideos, youtubeVideos } = await fetchCreatorVideos();
+
+            // Har event ka REAL count nikalo (title + description + hashtags)
+            const counts = EVENT_KEYWORDS.map(ev => {
+                const tt = tiktokVideos.filter(v => {
+                    const hay = [v.title, v.description, (v.hashtags || []).map(h => h.name || h).join(" ")]
+                        .join(" ").toLowerCase();
+                    return ev.kw.some(k => hay.includes(k));
+                });
+                const yt = youtubeVideos.filter(v => {
+                    const hay = String(v.title || "").toLowerCase();
+                    return ev.kw.some(k => hay.includes(k));
+                });
+                return { ...ev, tiktok: tt, youtube: yt, total: tt.length + yt.length };
+            });
+
+            // Chips render — sirf events jinke paas videos hain (+ All chip)
+            chipsWrap.innerHTML = "";
+            const mkChip = (label, icon, count, key) => {
+                const chip = document.createElement("button");
+                chip.className = "event-chip" + (_activeEvent === key ? " active" : "");
+                chip.innerHTML = `${icon ? icon + " " : ""}${label} <span class="chip-count">${count}</span>`;
+                chip.onclick = () => { _activeEvent = key; renderEventGrid(); [...chipsWrap.children].forEach(c => c.classList.remove("active")); chip.classList.add("active"); };
+                chipsWrap.appendChild(chip);
+            };
+            const grandTotal = tiktokVideos.length + youtubeVideos.length;
+            mkChip("All Videos", "🎬", grandTotal, "__all__");
+            counts.filter(ev => ev.total > 0).forEach(ev => mkChip(ev.name, ev.icon, ev.total, ev.name));
+
+            if (counts.every(ev => ev.total === 0)) {
+                gridWrap.innerHTML = `<div class="group-empty-note">Is account ki videos mein abhi koi event keyword match nahi hua — Shorts tab se Sync chalane ke baad phir dekhein.</div>`;
+                return;
+            }
+
+            function renderEventGrid() {
+                gridWrap.innerHTML = "";
+                const sel = counts.find(ev => ev.name === _activeEvent);
+                const list = sel ? { youtube: sel.youtube, tiktok: sel.tiktok }
+                                 : { youtube: youtubeVideos, tiktok: tiktokVideos };
+                if (list.youtube.length + list.tiktok.length === 0) {
+                    gridWrap.innerHTML = `<div class="group-empty-note">Is event ki videos nahi mili.</div>`;
+                    return;
+                }
+                const grid = document.createElement("div");
+                grid.className = "video-grid";
+                list.youtube.forEach(item => grid.appendChild(buildYouTubeCard(item)));
+                list.tiktok.forEach(v => { const c = buildShortsCard(v); if (c) grid.appendChild(c); });
+                gridWrap.appendChild(grid);
+            }
+            renderEventGrid();
+        }
+
+        // DEFAULT LOAD: group=year → By Year view, group=event → Events view,
+        // creator filter → Shorts tab (TikTok videos), warna Videos tab (YouTube)
+        if (params.get("group") === "year") {
+            showByYear({ target: document.getElementById("byYearBtn") });
+        } else if (params.get("group") === "event") {
+            showEvents({ target: document.getElementById("eventsBtn") });
+        } else if (hasCreatorFilter) {
             showShorts({ target: document.getElementById("shortsBtn") });
         } else {
             showVideos({ target: document.getElementById("videosBtn") });

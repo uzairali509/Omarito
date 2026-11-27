@@ -132,7 +132,7 @@ function formatRelativeTime(dateString) {
     const diffMins = Math.floor(diffMs / 60000);
     const diffHours = Math.floor(diffMs / 3600000);
     const diffDays = Math.floor(diffMs / 86400000);
-
+    
     if (diffMins < 1) return 'Just now';
     if (diffMins < 60) return `${diffMins} minute${diffMins > 1 ? 's' : ''} ago`;
     if (diffHours < 24) return `${diffHours} hour${diffHours > 1 ? 's' : ''} ago`;
@@ -144,7 +144,7 @@ window.formatRelativeTime = formatRelativeTime;
 // Fetch notifications for logged-in user
 async function fetchNotifications() {
     if (!currentUser) return;
-
+    
     try {
         const response = await fetch(API_BASE + '/notifications');
         const data = await response.json();
@@ -161,12 +161,12 @@ async function fetchNotifications() {
 function renderNotifications(notifications) {
     const list = document.getElementById('notificationList');
     if (!list) return;
-
+    
     if (!notifications || notifications.length === 0) {
         list.innerHTML = '<div class="notification-empty">No new updates</div>';
         return;
     }
-
+    
     list.innerHTML = notifications.map(n => {
         const avatar = n.creatorAvatar || '/Public/Images/default-user.png';
         const platformName = n.platform === 'youtube' ? 'YouTube' : 'TikTok';
@@ -190,15 +190,15 @@ function renderNotifications(notifications) {
 function updateNotificationBadge(notifications) {
     const badge = document.getElementById('notificationBadge');
     if (!badge) return;
-
+    
     if (!currentUser) {
         badge.style.display = 'none';
         return;
     }
-
+    
     const lastSeen = localStorage.getItem('lastNotificationSeen') || 0;
     const unreadCount = notifications.filter(n => new Date(n.createTime).getTime() > lastSeen).length;
-
+    
     if (unreadCount > 0) {
         badge.textContent = unreadCount > 99 ? '99+' : unreadCount;
         badge.style.display = 'flex';
@@ -211,14 +211,14 @@ function updateNotificationBadge(notifications) {
 function renderLoggedOutPanel() {
     const list = document.getElementById('notificationList');
     if (!list) return;
-
+    
     list.innerHTML = `
         <div class="notification-logged-out">
             <p>Log in to see your latest video updates.</p>
             <a href="/Codes/Login.html" class="btn notification-login-btn">Log In</a>
         </div>
     `;
-
+    
     // Update header to hide "See All Updates" for logged-out users
     const seeAllLink = document.querySelector('.see-all-link');
     if (seeAllLink) seeAllLink.style.display = 'none';
@@ -234,10 +234,10 @@ function renderLoggedInHeader() {
 function toggleNotificationPanel() {
     const panel = document.getElementById('notificationPanel');
     if (!panel) return;
-
+    
     if (panel.style.display === 'none' || panel.style.display === '') {
         panel.style.display = 'block';
-
+        
         if (currentUser) {
             // Logged in - fetch and show real notifications
             renderLoggedInHeader();
@@ -255,7 +255,7 @@ function toggleNotificationPanel() {
 }
 
 // Close notification panel on outside click
-window.addEventListener('click', function (e) {
+window.addEventListener('click', function(e) {
     const panel = document.getElementById('notificationPanel');
     const btn = document.getElementById('notificationBtn');
     if (panel && btn && !panel.contains(e.target) && !btn.contains(e.target)) {
@@ -264,7 +264,7 @@ window.addEventListener('click', function (e) {
 });
 
 // Close on Escape key
-window.addEventListener('keydown', function (e) {
+window.addEventListener('keydown', function(e) {
     if (e.key === 'Escape') {
         const panel = document.getElementById('notificationPanel');
         if (panel) panel.style.display = 'none';
@@ -306,19 +306,19 @@ function updateAuthUI() {
     const notificationBox = document.getElementById('navNotificationBox');
     const profileBox = document.getElementById('navProfileBox');
     const loginLink = document.getElementById('loginLink');
-
+    
     const isLoggedIn = !!currentUser;
-
+    
     // Notification bell ONLY visible when logged in
     if (notificationBox) {
         notificationBox.style.display = isLoggedIn ? 'flex' : 'none';
     }
-
+    
     // Profile box only visible when logged in
     if (profileBox) {
         profileBox.style.display = isLoggedIn ? 'flex' : 'none';
     }
-
+    
     // Login link only visible when logged out
     if (loginLink) {
         loginLink.style.display = isLoggedIn ? 'none' : 'flex';
@@ -430,8 +430,8 @@ function attachMenuEvents() {
         const text = li.textContent.trim();
         const PLAYLIST_TEXT_TO_ID = {
             "Omarito.World": "7433396735386405638",
-            "Omarito.Wow": "7433667529204828933",
-            "Omarito.Chef": "7433392358749653766"
+            "Omarito.Wow":   "7433667529204828933",
+            "Omarito.Chef":  "7433392358749653766"
         };
         if (PLAYLIST_TEXT_TO_ID[text]) {
             li.style.cursor = "pointer";
@@ -441,11 +441,27 @@ function attachMenuEvents() {
         }
     });
 
-    if (yearBtn) yearBtn.addEventListener("click", () => { openSubmenu(["2022", "2023", "2024", "2025", "2026"]); });
-    if (eventBtn) eventBtn.addEventListener("click", () => { openSubmenu(["Christmas", "Halloween", "Independence Day", "New Year", "Ramadan"]); });
+    // YEAR menu — pehle NAME aata hai (kis account ki videos), phir videos page
+    // us account ki SARI videos ko YEAR-wise sections mein dikhata hai
+    if (yearBtn) yearBtn.addEventListener("click", () => {
+        openSubmenu([
+            `<span onclick="openYearVideos('Omar')">Omar (@omari.to)</span>`,
+            `<span onclick="openYearVideos('Dylan')">Dylan (@dilandyalieva)</span>`,
+            `<span onclick="openYearVideos('Sufiya')">Sufiya (@hello.safia)</span>`
+        ]);
+    });
+    // SPECIAL EVENTS menu — pehle NAME (character), phir events list
+    // (Halloween / New Year / Christmas ...) → event ki videos videos page par
+    if (eventBtn) eventBtn.addEventListener("click", () => {
+        openSubmenu([
+            `<span onclick="openEventVideos('Omar')">Omar (@omari.to)</span>`,
+            `<span onclick="openEventVideos('Dylan')">Dylan (@dilandyalieva)</span>`,
+            `<span onclick="openEventVideos('Sufiya')">Sufiya (@hello.safia)</span>`
+        ]);
+    });
     if (emailBtn) emailBtn.addEventListener("click", () => { openSubmenu([`<span onclick="visitlink('https://mail.google.com/mail/?view=cm&to=omarito@qstar.kz')">omarito@qstar.kz</span>`, `<span onclick="visitlink('https://mail.google.com/mail/?view=cm&to=dilandyalievaaa@gmail.com')">dilandyalievaaa@gmail.com</span>`]); });
     if (locationBtn) locationBtn.addEventListener("click", () => { openSubmenu([`<span onclick="visitlink('https://www.google.com/maps/place/Almaty+Kazakhstan')">Alamty, Kazakhstan</span>`]); });
-    if (visitBtn) visitBtn.addEventListener("click", () => { openSubmenu([`<span onclick="openJourney('https://www.instagram.com/stories/highlights/17886960027577786/')">South Korea</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/17900528382245066/')">Qatar</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/17950245054003983/')">Indonesia</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/18124074073461615/')">China</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/18034139063358170/')">Azerbaijan</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/17893714956232937/')">Kyrgyztan</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/17892465525192636/')">Turkey</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/17909613041984299/')">Tajikistan</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/18063881989659947/')">Dubai</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/18189277981305948/')">Uzbekistan</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/18247475899274262/')">Kazakhstan</span>`]); });
+    if (visitBtn) visitBtn.addEventListener("click", () => { openSubmenu([`<span onclick="openJourney('https://www.instagram.com/stories/highlights/17886960027577786/')">South Korea</span>`,`<span onclick="openJourney('https://www.instagram.com/stories/highlights/17900528382245066/')">Qatar</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/17950245054003983/')">Indonesia</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/18124074073461615/')">China</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/18034139063358170/')">Azerbaijan</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/17893714956232937/')">Kyrgyztan</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/17892465525192636/')">Turkey</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/17909613041984299/')">Tajikistan</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/18063881989659947/')">Dubai</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/18189277981305948/')">Uzbekistan</span>`, `<span onclick="openJourney('https://www.instagram.com/stories/highlights/18247475899274262/')">Kazakhstan</span>`]); });
 
     let tiktokOpen = false;
     if (tiktokBtn) {
@@ -455,16 +471,16 @@ function attachMenuEvents() {
         });
     }
 
-    // Instagram accounts (Omar owner, Dylan sister, Cousin)
+    // Instagram accounts (Omar owner, Dylan sister, Cousin) — front par NAME, hover par @ID
     let instagramOpen = false;
     const instagramBtn = document.getElementById("instagramBtn");
     if (instagramBtn) {
         instagramBtn.addEventListener("click", () => {
             if (!instagramOpen) {
                 openSubmenu([
-                    `<span class="om-acc-item" onclick="visitlink('https://www.instagram.com/omari.too')">Omar (Owner) &mdash; @omari.too</span>`,
-                    `<span class="om-acc-item" onclick="visitlink('https://www.instagram.com/dilandyalieva')">Dylan (Sister) &mdash; @dilandyalieva</span>`,
-                    `<span class="om-acc-item" onclick="visitlink('https://www.instagram.com/omari_t02')">Cousin &mdash; @omari_t02</span>`
+                    `<span class="om-acc-item" onclick="visitlink('https://www.instagram.com/omari.too')"><span class="om-acc-name">Omar (Owner)</span><span class="om-acc-id">@omari.too</span></span>`,
+                    `<span class="om-acc-item" onclick="visitlink('https://www.instagram.com/dilandyalieva')"><span class="om-acc-name">Dylan (Sister)</span><span class="om-acc-id">@dilandyalieva</span></span>`,
+                    `<span class="om-acc-item" onclick="visitlink('https://www.instagram.com/ayanatio')"><span class="om-acc-name">Cousin</span><span class="om-acc-id">@ayanatio</span></span>`
                 ]);
                 instagramOpen = true;
             }
@@ -472,25 +488,24 @@ function attachMenuEvents() {
         });
     }
 
-    // Facebook accounts (Omar main + second, Safiya & Dylan sisters, Cousin)
+    // Facebook accounts (Omar main + second, Safiya & Dylan sisters, Cousin) — front par NAME, hover par @ID
     let facebookOpen = false;
     const facebookBtn = document.getElementById("facebookBtn");
     if (facebookBtn) {
         facebookBtn.addEventListener("click", () => {
             if (!facebookOpen) {
                 openSubmenu([
-                    `<span class="om-acc-item" onclick="visitlink('https://www.facebook.com/profile.php?id=61595533860758')">Omar &mdash; Main Account</span>`,
-                    `<span class="om-acc-item" onclick="visitlink('https://www.facebook.com/omar.aliev.2024')">Omar &mdash; Second Account</span>`,
-                    `<span class="om-acc-item" onclick="visitlink('https://www.facebook.com/profile.php?id=61569428806878&sk=directory_personal_details')">Safiya &mdash; Sister</span>`,
-                    `<span class="om-acc-item" onclick="visitlink('https://www.facebook.com/dilandyalieva')">Dylan &mdash; Sister</span>`,
-                    `<span class="om-acc-item" onclick="visitlink('https://www.facebook.com/profile.php?id=61578007966707')">Cousin</span>`
+                    `<span class="om-acc-item" onclick="visitlink('https://www.facebook.com/profile.php?id=61595533860758')"><span class="om-acc-name">Omar (Main)</span><span class="om-acc-id">@61595533860758</span></span>`,
+                    `<span class="om-acc-item" onclick="visitlink('https://www.facebook.com/omar.aliev.2024')"><span class="om-acc-name">Omar (Second)</span><span class="om-acc-id">@omar.aliev.2024</span></span>`,
+                    `<span class="om-acc-item" onclick="visitlink('https://www.facebook.com/profile.php?id=61569428806878&sk=directory_personal_details')"><span class="om-acc-name">Safiya (Sister)</span><span class="om-acc-id">@61569428806878</span></span>`,
+                    `<span class="om-acc-item" onclick="visitlink('https://www.facebook.com/dilandyalieva')"><span class="om-acc-name">Dylan (Sister)</span><span class="om-acc-id">@dilandyalieva</span></span>`,
+                    `<span class="om-acc-item" onclick="visitlink('https://www.facebook.com/profile.php?id=61578007966707')"><span class="om-acc-name">Cousin</span><span class="om-acc-id">@61578007966707</span></span>`
                 ]);
                 facebookOpen = true;
             }
             else { goBack(); facebookOpen = false; }
         });
     }
-
 
     // Characters menu
     if (charactersBtn) {
@@ -508,12 +523,12 @@ function attachMenuEvents() {
     const songsBtn = document.getElementById("songsBtn");
     if (songsBtn) {
         songsBtn.addEventListener("click", () => {
-            if (!songsOpen) {
+            if (!songsOpen) { 
                 openSubmenu([
                     `<span onclick="window.location.href='/Codes/player.html?type=youtube&id=G1nGiQZuP5w'"><i class=\"fa-solid fa-play\"></i> WATCH HERE</span>`,
                     `<span onclick="window.open('https://www.youtube.com/watch?v=G1nGiQZuP5w', '_blank')"><i class=\"fa-brands fa-youtube\"></i> WATCH THERE</span>`
-                ]);
-                songsOpen = true;
+                ]); 
+                songsOpen = true; 
             }
             else { goBack(); songsOpen = false; }
         });
@@ -524,7 +539,7 @@ function openSubmenu(items) {
     if (!mainMenu) return;
     mainMenu.classList.remove("reset-position"); mainMenu.classList.add("slide-out-left");
     setTimeout(() => {
-        mainMenu.innerHTML = `<li id="backBtn">↩ Back</li>${items.map(item => `<li>${item}</li>`).join("")}`;
+        mainMenu.innerHTML = `<li id="backBtn">â† Back</li>${items.map(item => `<li>${item}</li>`).join("")}`;
         mainMenu.scrollTop = 0; mainMenu.classList.remove("slide-out-left"); mainMenu.classList.add("slide-out-right");
         void mainMenu.offsetWidth; mainMenu.classList.remove("slide-out-right"); mainMenu.classList.add("reset-position");
         document.getElementById("backBtn").addEventListener("click", goBack);
@@ -551,6 +566,18 @@ function openCharacter(character) {
 
     // Redirect to videos.html with creator filter parameter
     window.location.href = `/Codes/videos.html?creator=${creators[character]}`;
+}
+
+// YEAR menu → name click: videos page us account ki sari videos YEAR-wise
+// sections mein kholta hai (2026 → 2025 → ...) — TikTok + YouTube dono
+function openYearVideos(creator) {
+    window.location.href = `/Codes/videos.html?creator=${encodeURIComponent(creator)}&group=year`;
+}
+
+// SPECIAL EVENTS menu → name click: videos page par pehle event chips
+// (Halloween / New Year / Christmas / Ramadan ...) → click par us event ki videos
+function openEventVideos(creator) {
+    window.location.href = `/Codes/videos.html?creator=${encodeURIComponent(creator)}&group=event`;
 }
 
 // ===== ðŸ”¥ PROFILE PANEL TOGGLE & DATA FETCHING =====
@@ -647,12 +674,12 @@ if (logoutBtn) {
     logoutBtn.addEventListener('click', async () => {
         try {
             const response = await fetch(API_BASE + '/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' } }); // âœ… Localhost hata diya
-            if (response.ok) {
-                localStorage.removeItem('token');
+            if (response.ok) { 
+                localStorage.removeItem('token'); 
                 document.getElementById("navNotificationBox").style.display = "none";
                 document.getElementById("navProfileBox").style.display = "none";
                 document.getElementById("loginLink").style.display = "flex";
-                window.location.href = '/Codes/Login.html';
+                window.location.href = '/Codes/Login.html'; 
             }
             else { alert("Logout failed, try again!"); }
         } catch (err) {
@@ -1229,8 +1256,11 @@ if (mapDiv) {
         zoomControl: true
     }).setView([35, 60], 3); // Center view adjusted taake sab locations sahi dikhain
 
-    // 2. Black / Dark Map Theme (Free, No API Key)
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    // 2. Black / Dark Map Theme — CARTO ab API key maangta hai (Sep-2026 se).
+    //    Key tile URL ke `key=` parameter mein jati hai (apikey= nahi!).
+    //    har tile request par key zaroori hai warna "API KEY REQUIRED"
+    //    watermark ki jagah map dikhta tha.
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=cb1_5b01_1_5018f173b7a99b4eea110ea8', {
         attribution: '&copy; OpenStreetMap &copy; CARTO',
         maxZoom: 18
     }).addTo(leafletMap);
@@ -1474,34 +1504,34 @@ async function populateOmariSocialGrid() {
     console.log('[Omari Social] populateOmariSocialGrid called');
     const track = document.getElementById('omariSocialGrid');
     if (!track) { console.log('[Omari Social] Track not found'); return; } // Not on About page
-
+    
     // Ensure track has correct carousel track classes
     track.classList.add('omari-carousel-track');
     track.style.display = 'flex';
     track.style.gap = '16px';
     track.style.transition = 'transform 0.5s cubic-bezier(0.25, 0.46, 0.45, 0.94)';
     track.style.willChange = 'transform';
-
+    
     const carousel = track.closest('.omari-carousel');
     console.log('[Omari Social] Track found:', !!track, 'Carousel found:', !!carousel);
     if (!carousel) { console.error('[Omari Social] Carousel structure not found'); return; }
-
+    
     const prevBtn = carousel.querySelector('.omari-carousel-nav.prev');
     const nextBtn = carousel.querySelector('.omari-carousel-nav.next');
     const dotsContainer = carousel.querySelector('.omari-carousel-dots');
     console.log('[Omari Social] Prev btn:', !!prevBtn, 'Next btn:', !!nextBtn, 'Dots:', !!dotsContainer);
-
+    
     try {
         // Fetch latest 10 videos (TikTok + YouTube combined) from new endpoint
         const res = await fetch(`${API_BASE}/latest-videos?limit=10`);
         const data = await res.json();
-
+        
         if (!data.success || !data.videos || data.videos.length === 0) {
             track.innerHTML = '<div class="omari-social-empty" style="grid-column: 1/-1; text-align: center; padding: 60px 20px; color: #888; font-size: 16px;">No videos available</div>';
             return;
         }
-
-        // Render cards
+        
+// Render cards
         track.innerHTML = data.videos.map((video, index) => {
             const platform = video.platform || 'tiktok';
             const platformBadge = platform === 'youtube' ? 'youtube' : 'tiktok';
@@ -1510,10 +1540,10 @@ async function populateOmariSocialGrid() {
             const thumb = platform === 'tiktok' && video.id
                 ? `${API_BASE}/tiktok-thumbnail?id=${encodeURIComponent(video.id)}`
                 : (video.thumbnail || '');
-
+            
             // Format relative time for "Posted X ago"
             const relativeTime = video.createTime ? formatRelativeTime(video.createTime) : '';
-
+            
             return `
                 <a href="/Codes/player.html?type=${platform}&id=${video.id}" class="omari-carousel-card" data-id="${video.id}" data-index="${index}">
                     <div class="omari-carousel-thumb">
@@ -1535,73 +1565,73 @@ async function populateOmariSocialGrid() {
                 </a>
             `;
         }).join('');
-
+        
         // Create dots
         const totalPages = Math.max(1, data.videos.length - getCardsPerView() + 1);
-        dotsContainer.innerHTML = Array.from({ length: totalPages }, (_, i) =>
+        dotsContainer.innerHTML = Array.from({ length: totalPages }, (_, i) => 
             `<button class="omari-carousel-dot ${i === 0 ? 'active' : ''}" data-index="${i}" aria-label="Go to page ${i + 1}"></button>`
         ).join('');
-
-        // Carousel navigation logic
+        
+// Carousel navigation logic
         let currentIndex = 0;
         const maxIndex = Math.max(0, data.videos.length - getCardsPerView());
-
+        
         function updateCarousel() {
             const firstCard = track.querySelector('.omari-carousel-card');
             if (!firstCard) return;
-
+            
             const cardWidth = firstCard.offsetWidth + 16; // card + gap
             track.style.transform = `translateX(-${currentIndex * cardWidth}px)`;
-
+            
             // Update dots
             document.querySelectorAll('.omari-carousel-dot').forEach((dot, i) => {
                 dot.classList.toggle('active', i === currentIndex);
             });
-
+            
             // Update button states
             prevBtn.disabled = currentIndex === 0;
             nextBtn.disabled = currentIndex >= maxIndex;
         }
-
+        
         function goToSlide(index) {
             currentIndex = Math.max(0, Math.min(index, maxIndex));
             updateCarousel();
         }
-
+        
         function nextSlide() {
             if (currentIndex < maxIndex) {
                 goToSlide(currentIndex + 1);
             }
         }
-
+        
         function prevSlide() {
             if (currentIndex > 0) {
                 goToSlide(currentIndex - 1);
             }
         }
-
+        
         // Event listeners
         nextBtn.addEventListener('click', nextSlide);
         prevBtn.addEventListener('click', prevSlide);
-
+        
         // Dot navigation
         dotsContainer.addEventListener('click', (e) => {
             const dot = e.target.closest('.omari-carousel-dot');
             if (dot) goToSlide(parseInt(dot.dataset.index));
         });
-
-        // Keyboard navigation
+        
+// Keyboard navigation
         carousel.addEventListener('keydown', (e) => {
             if (e.key === 'ArrowLeft') prevSlide();
             else if (e.key === 'ArrowRight') nextSlide();
         });
-
+        
         // Mouse drag support (desktop)
         let isDragging = false;
         let dragStartX = 0;
         let dragCurrentX = 0;
         let dragStartIndex = 0;
-
+        
         carousel.addEventListener('mousedown', (e) => {
             if (e.button !== 0) return; // Only left click
             isDragging = true;
@@ -1612,7 +1642,7 @@ async function populateOmariSocialGrid() {
             carousel.style.userSelect = 'none';
             e.preventDefault();
         });
-
+        
         document.addEventListener('mousemove', (e) => {
             if (!isDragging) return;
             dragCurrentX = e.clientX;
@@ -1625,14 +1655,14 @@ async function populateOmariSocialGrid() {
                 track.style.transform = `translateX(${dragOffset}px)`;
             }
         });
-
+        
         document.addEventListener('mouseup', () => {
             if (!isDragging) return;
             isDragging = false;
             carousel.style.cursor = 'grab';
             carousel.style.userSelect = '';
             track.style.transition = 'transform 0.5s cubic-bezier(0.25, 0.46, 0.45, 0.94)';
-
+            
             const diff = dragStartX - dragCurrentX;
             if (Math.abs(diff) > 50) {
                 if (diff > 0) nextSlide();
@@ -1642,15 +1672,15 @@ async function populateOmariSocialGrid() {
                 updateCarousel();
             }
         });
-
+        
         // Touch/swipe support
         let touchStartX = 0;
         let touchEndX = 0;
-
+        
         carousel.addEventListener('touchstart', (e) => {
             touchStartX = e.changedTouches[0].screenX;
         }, { passive: true });
-
+        
         carousel.addEventListener('touchend', (e) => {
             touchEndX = e.changedTouches[0].screenX;
             const diff = touchStartX - touchEndX;
@@ -1659,8 +1689,8 @@ async function populateOmariSocialGrid() {
                 else prevSlide();
             }
         }, { passive: true });
-
-        // Handle resize
+        
+// Handle resize
         let resizeTimeout;
         window.addEventListener('resize', () => {
             clearTimeout(resizeTimeout);
@@ -1670,10 +1700,10 @@ async function populateOmariSocialGrid() {
                 updateCarousel();
             }, 100);
         });
-
+        
         // Initial update
         updateCarousel();
-
+        
     } catch (err) {
         console.error('[Omari Social] Failed to load:', err);
         track.innerHTML = '<div class="omari-social-empty" style="grid-column: 1/-1; text-align: center; padding: 60px 20px; color: #888; font-size: 16px;">Failed to load videos</div>';
@@ -1698,19 +1728,19 @@ if (document.readyState === 'loading') {
 // Auto-refresh carousel every 60 seconds
 function startCarouselAutoRefresh() {
     if (window._carouselRefreshInterval) return; // Already started
-
+    
     window._carouselRefreshInterval = setInterval(async () => {
         try {
             const res = await fetch(`${API_BASE}/latest-videos?limit=10`);
             const data = await res.json();
-
+            
             if (data.success && data.videos && data.videos.length > 0) {
                 // Check if videos have changed (compare first video ID)
                 const track = document.getElementById('omariSocialGrid');
                 const firstCard = track?.querySelector('.omari-carousel-card');
                 const currentFirstId = firstCard?.dataset?.id;
                 const newFirstId = data.videos[0]?.id;
-
+                
                 if (currentFirstId !== newFirstId) {
                     console.log('[Omari Social] New videos detected, refreshing carousel...');
                     populateOmariSocialGrid();

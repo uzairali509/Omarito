@@ -318,15 +318,8 @@ a {
 }
 
 @keyframes pulse {
-
-    0%,
-    100% {
-        transform: scale(1);
-    }
-
-    50% {
-        transform: scale(1.1);
-    }
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.1); }
 }
 
 .notification-panel {
@@ -497,12 +490,11 @@ a {
         width: calc(100vw - 40px);
         right: -20px;
     }
-
+    
     .nav-notification-toggle {
         margin-left: 10px;
     }
 }
-
 /* ===== HERO SECTION ===== */
 
 .hero {
@@ -750,26 +742,6 @@ a {
 
 .social-links a:hover::after {
     width: 100%;
-}
-
-/* ===== Social account popup items (Instagram / Facebook lists) ===== */
-.menu-links:has(.om-acc-item) li#backBtn {
-    font-size: 20px;
-    margin-bottom: 8px;
-    padding: 6px 10px;
-}
-
-.menu-links li:has(.om-acc-item) {
-    font-size: 18px;
-    margin-bottom: 4px;
-    padding: 6px 10px;
-}
-
-.menu-links li .om-acc-item {
-    font-family: 'Poppins', sans-serif;
-    font-size: 18px;
-    line-height: 1.25;
-    display: inline-block;
 }
 
 .menu-links.slide-out-left {
@@ -3379,8 +3351,7 @@ select {
 
 /* Individual cards in carousel */
 .omari-carousel-card {
-    flex: 0 0 calc((100% - 64px) / 5);
-    /* 5 cards visible, 4 gaps of 16px = 64px */
+    flex: 0 0 calc((100% - 64px) / 5); /* 5 cards visible, 4 gaps of 16px = 64px */
     min-width: 220px;
     max-width: 300px;
     background: rgba(255, 255, 255, 0.03);
@@ -3398,22 +3369,19 @@ select {
 /* Responsive card widths matching getCardsPerView() */
 @media (max-width: 1024px) {
     .omari-carousel-card {
-        flex: 0 0 calc((100% - 48px) / 4);
-        /* 4 cards, 3 gaps */
+        flex: 0 0 calc((100% - 48px) / 4); /* 4 cards, 3 gaps */
     }
 }
 
 @media (max-width: 768px) {
     .omari-carousel-card {
-        flex: 0 0 calc((100% - 16px) / 2);
-        /* 2 cards, 1 gap */
+        flex: 0 0 calc((100% - 16px) / 2); /* 2 cards, 1 gap */
     }
 }
 
 @media (max-width: 480px) {
     .omari-carousel-card {
-        flex: 0 0 100%;
-        /* 1 card */
+        flex: 0 0 100%; /* 1 card */
     }
 }
 
@@ -3647,14 +3615,13 @@ select {
 /* Mobile responsive */
 @media (max-width: 1024px) {
     .omari-carousel-card {
-        flex: 0 0 calc((100% - 48px) / 4);
-        /* 4 cards visible */
+        flex: 0 0 calc((100% - 48px) / 4); /* 4 cards visible */
     }
-
+    
     .omari-carousel-nav.prev {
         left: -54px;
     }
-
+    
     .omari-carousel-nav.next {
         right: -54px;
     }
@@ -3664,36 +3631,35 @@ select {
     .omari-social-section {
         padding: 40px 4%;
     }
-
+    
     .omari-social-header h2 {
         font-size: 28px;
     }
-
+    
     .omari-carousel-card {
-        flex: 0 0 calc((100% - 16px) / 2);
-        /* 2 cards visible */
+        flex: 0 0 calc((100% - 16px) / 2); /* 2 cards visible */
         min-width: 260px;
     }
-
+    
     .omari-carousel-nav {
         width: 40px;
         height: 40px;
         font-size: 16px;
     }
-
+    
     .omari-carousel-nav.prev {
         left: -48px;
     }
-
+    
     .omari-carousel-nav.next {
         right: -48px;
     }
-
+    
     .omari-social-footer {
         flex-direction: column;
         align-items: center;
     }
-
+    
     .omari-social-link {
         width: 100%;
         justify-content: center;
@@ -3702,15 +3668,14 @@ select {
 
 @media (max-width: 480px) {
     .omari-carousel-card {
-        flex: 0 0 calc(100% - 16px);
-        /* 1 card visible with peek */
+        flex: 0 0 calc(100% - 16px); /* 1 card visible with peek */
         min-width: 280px;
     }
-
+    
     .omari-carousel-nav.prev {
         left: -44px;
     }
-
+    
     .omari-carousel-nav.next {
         right: -44px;
     }
@@ -3747,20 +3712,20 @@ select {
     .omari-social-section {
         padding: 40px 4%;
     }
-
+    
     .omari-social-header h2 {
         font-size: 28px;
     }
-
+    
     .omari-social-grid {
         grid-template-columns: 1fr;
     }
-
+    
     .omari-social-footer {
         flex-direction: column;
         align-items: center;
     }
-
+    
     .omari-social-link {
         width: 100%;
         justify-content: center;
@@ -3768,22 +3733,24 @@ select {
 }
 
 
-/* ===== Social account popup items (Instagram / Facebook lists) ===== */
-.menu-links:has(.om-acc-item) li#backBtn {
-    font-size: 20px;
-    margin-bottom: 8px;
-    padding: 6px 10px;
+/* ===== Social account items (Instagram / Facebook lists) ===== */
+/* Bilkul normal menu items jitne baray — koi chhota font nahi */
+.om-acc-item {
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
 }
 
-.menu-links li:has(.om-acc-item) {
-    font-size: 18px;
-    margin-bottom: 4px;
-    padding: 6px 10px;
+/* Default: front par sirf NAME (Omar, Sister, Cousin...) */
+.om-acc-item .om-acc-id {
+    display: none;
 }
 
-.menu-links li .om-acc-item {
-    font-family: 'Poppins', sans-serif;
-    font-size: 18px;
-    line-height: 1.25;
-    display: inline-block;
+/* Hover: NAME ki jagah @ID show hoti hai */
+.menu-links li:hover .om-acc-item .om-acc-name {
+    display: none;
+}
+
+.menu-links li:hover .om-acc-item .om-acc-id {
+    display: inline;
 }

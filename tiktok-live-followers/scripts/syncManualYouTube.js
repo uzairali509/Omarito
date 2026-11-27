@@ -4,7 +4,13 @@ const mongoose = require("mongoose");
 const axios = require("axios");
 const Video = require("../models/Video");
 
-const YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY || "AIzaSyBtqSE00ra7_NoRg3EGuipaq75VIBDsecg";
+// SECURITY FIX: hardcoded key hata di gayi (ye GitHub par public ho chuki thi).
+// Key sirf .env se aati hai — na ho to script clear message ke saath skip karta hai.
+const YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY;
+if (!YOUTUBE_API_KEY) {
+    console.error("❌ YOUTUBE_API_KEY .env me set nahi hai — YouTube sync skip. (Dekho .env.example)");
+    process.exit(0);
+}
 
 const MANUAL_VIDEO_IDS = [
     "NonjJz3Itm0", "97PvHHgo78k", "Gx0Gu9MoLUE", "aJuZJ8IGVr8", "uPCH8abY5UI",
