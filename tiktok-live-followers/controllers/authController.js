@@ -128,6 +128,16 @@ const loginUser = async (req, res) => {
             maxAge: 7 * 24 * 60 * 60 * 1000
         });
 
+        // VISITOR TRACKING (INSERT): har successful login ka log LoginLog
+        // mein save hota hai (reason:"login") — visitors.html admin page par
+        // user ka naam/email, IP, city/country, device sab dikh jata hai.
+        // FAIL-SAFE: tracking mein koi masla ho to login KABHI nahi rokte.
+        try {
+            const { recordLoginLog } = require("../routes/trackingRoutes");
+            await recordLoginLog(req, user, "login");
+        } catch (trackErr) {
+            console.log("[tracking] login log insert failed:", trackErr.message);
+        }
 
         res.json({
             success: true,

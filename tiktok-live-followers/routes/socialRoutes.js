@@ -6,6 +6,15 @@ const Video = require("../models/Video");
 const { fetchFreshThumbnail, isUsable, isStreamUsable } = require("../services/thumbnailService");
 const { getRankings, updateRanking } = require("../services/rankingService");
 const { getLiveStats } = require("../services/liveTiktokService");
+const mongoose = require("mongoose");
+
+// MongoDB down hone par Mongoose queries indefinitely BUFFER karti hain
+// (hang) — throw nahi karti. Is liye har optional DB call se pehle
+// readyState check karte hain: DB down ho to views=0 / DB-skip karke
+// baaqi real data phir bhi serve hota hai.
+function dbReady() {
+    return mongoose.connection.readyState === 1;
+}
 
 // Cache file path for account statistics
 const ACCOUNT_STATS_CACHE_FILE = path.join(__dirname, "..", "accountStatsCache.json");
@@ -48,6 +57,27 @@ let tiktokProfileCache = readAccountStatsCache() || {
 // Only these TikTok accounts may ever appear in any response
 const ALLOWED_USERNAMES = ["omari.to", "dilandyalieva", "hello.safia"];
 
+// YouTube creators that may EVER appear in any response (sidebars, feeds, notifications).
+// Sirf Omarito, Dylan aur Sufiya ke YouTube channels allowed hain —
+// DB mein agar kisi aur channel ki video pari ho to wo kahin show nahi hogi.
+const ALLOWED_YOUTUBE_CREATORS = [
+    /omari/i,                          // Omari.to / Omarito (username "Omari.to", creator "Omar")
+    /omar\.to/i,                       // explicit handle safety
+    /dylan|diland/i,                   // Dylan (@dilandyalieva)
+    /safiya|sufiya|safia/i             // Sufiya (@hello.safia)
+];
+
+// Build a $or match stage over username + creator for YouTube documents.
+// Random channels (MrBeast, news channels, etc.) fail this and never leave the DB.
+function youtubeCreatorMatchStage() {
+    return {
+        $or: ALLOWED_YOUTUBE_CREATORS.flatMap(rx => [
+            { username: rx },
+            { creator: rx }
+        ])
+    };
+}
+
 // Official playlist IDs for @omari.to — used by grid, upnext, and backfill
 const OFFICIAL_PLAYLIST_IDS = {
     "7433667529204828933": "OMARITO.WOW",
@@ -59,11 +89,11 @@ const OFFICIAL_PLAYLIST_IDS = {
 // Mapped to their official numeric IDs so old links keep working.
 const PLAYLIST_NAME_TO_ID = {
     "Omarito.World": "7433396735386405638",
-    "Omarito.Wow": "7433667529204828933",
-    "Omarito.Chef": "7433392358749653766",
+    "Omarito.Wow":   "7433667529204828933",
+    "Omarito.Chef":  "7433392358749653766",
     "omarito.world": "7433396735386405638",
-    "omarito.wow": "7433667529204828933",
-    "omarito.chef": "7433392358749653766"
+    "omarito.wow":   "7433667529204828933",
+    "omarito.chef":  "7433392358749653766"
 };
 
 // Build a regex that matches webVideoUrl for a specific creator handle.
@@ -75,6 +105,211 @@ function handleRegex(username) {
     const escaped = clean.replace(/\./g, "\\.");
     return new RegExp(`tiktok\\.com/@${escaped}/video/`, "i");
 }
+
+// =======================
+// GET /youtube-channel-videos
+// YouTube channel ki SARI videos — bina API key ke! Channel ke /videos aur
+// /shorts tabs ka HTML scrape karke ytInitialData se sab items nikalte hain
+// (30 regular + ~48 shorts verified). 30 min ka file cache taake har request
+// par YouTube na kharaab ho. Data 100% asli hai — invent kuch nahi hota;
+// scrape fail ho to success:false → frontend purane flow par gir jata hai.
+// =======================
+
+// Sirf in creators ke channels scrape honge (allowlist — koi random channel nahi)
+const YOUTUBE_CHANNELS = {
+    omar: {
+        handle: "@Omari_to",
+        channelId: "UChwXC2xSe5hAhIwDV8suK-w",
+        label: "Omari_to"
+    }
+    // dylan / sufiya ke YouTube channels abhi nahi hain — milne par yahan add
+};
+
+const YOUTUBE_CHANNEL_CACHE_FILE = path.join(__dirname, "..", "youtubeChannelCache.json");
+const YOUTUBE_CHANNEL_TTL_MS = 30 * 60 * 1000; // 30 minutes
+let youtubeChannelMem = { at: 0, data: null };
+
+function readYoutubeChannelCache() {
+    try {
+        if (fs.existsSync(YOUTUBE_CHANNEL_CACHE_FILE)) {
+            const parsed = JSON.parse(fs.readFileSync(YOUTUBE_CHANNEL_CACHE_FILE, "utf8"));
+            if (parsed && Array.isArray(parsed.videos)) return parsed;
+        }
+    } catch (e) { /* corrupt cache — re-scrape karo */ }
+    return null;
+}
+
+function writeYoutubeChannelCache(data) {
+    try { fs.writeFileSync(YOUTUBE_CHANNEL_CACHE_FILE, JSON.stringify(data)); } catch (e) {}
+}
+
+// ytInitialData JSON ko page HTML se nikaalo
+function extractYtInitialData(html) {
+    const m = String(html || "").match(/var ytInitialData = ({.*?});<\/script>/);
+    return m ? JSON.parse(m[1]) : null;
+}
+
+function walkYt(obj, key, out) {
+    if (!obj || typeof obj !== "object") return;
+    if (Array.isArray(obj)) {
+        for (const v of obj) walkYt(v, key, out);
+        return;
+    }
+    if (key in obj) out.push(obj[key]);
+    for (const v of Object.values(obj)) walkYt(v, key, out);
+}
+
+// Channel /videos tab ke lockups → regular videos (title, views, age, duration)
+function parseRegularVideos(data) {
+    const lockups = [];
+    walkYt(data, "lockupViewModel", lockups);
+    return lockups.map(lv => {
+        const id = lv.contentId || "";
+        let title = "", viewsText = "", publishedText = "", duration = "";
+        const md = (lv.metadata || {}).lockupMetadataViewModel || {};
+        const t = md.title || {};
+        title = typeof t === "string" ? t : (t.content || "");
+        const rows = ((md.metadata || {}).contentMetadataViewModel || {}).metadataRows || [];
+        for (const row of rows) {
+            for (const part of row.metadataParts || []) {
+                const tx = (part.text || {}).content || "";
+                const label = part.accessibilityLabel || "";
+                if (part.leadingIcon && part.leadingIcon.name === "PLAY_ARROW_OUTLINED") viewsText = tx;
+                else if (/views/i.test(label)) viewsText = tx;
+                else if (/ago|streamed/i.test(label)) publishedText = tx;
+            }
+        }
+        try {
+            const overlays = lv.contentImage.thumbnailViewModel.overlays || [];
+            for (const o of overlays) {
+                for (const b of o.thumbnailBottomOverlayViewModel?.badges || []) {
+                    const tx = b.thumbnailBadgeViewModel?.text || "";
+                    if (/^\d+(:\d+)+$/.test(tx)) duration = tx;
+                }
+            }
+        } catch (e) { /* overlay optional hai */ }
+        return { id, title, viewsText, publishedText, duration, isShort: false };
+    }).filter(v => v.id);
+}
+
+// Channel /shorts tab ke lockups → shorts (reelWatchEndpoint.videoId)
+function parseShortVideos(data) {
+    const lockups = [];
+    walkYt(data, "shortsLockupViewModel", lockups);
+    const seen = new Set();
+    const out = [];
+    for (const lv of lockups) {
+        let id = "";
+        try { id = lv.onTap.innertubeCommand.reelWatchEndpoint.videoId || ""; } catch (e) {}
+        if (!id) {
+            const m = JSON.stringify(lv.onTap || {}).match(/\/shorts\/([\w-]{11})/);
+            id = m ? m[1] : "";
+        }
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        let title = "";
+        try {
+            const t = lv.metadata.lockupMetadataViewModel.title;
+            title = typeof t === "string" ? t : (t.content || "");
+        } catch (e) {}
+        if (!title) title = String(lv.accessibilityText || "").split(",")[0] || "";
+        out.push({ id, title, viewsText: "", publishedText: "", duration: "", isShort: true });
+    }
+    return out;
+}
+
+// "1mo ago" → minutes, sorting ke liye (missing → Infinity = sabse peechay)
+// NOTE: "mo" (month) ko "m" (minute) se PEHLE check hota hai warna YouTube ka
+// "1mo ago" ghalat 1 minute ban jata aur sorting ulti ho jati.
+function ageToMinutes(text) {
+    const m = String(text || "").match(/(\d+)\s*(sec|min|hour|day|week|month|year|mo|y|s|m|h|d|w)/i);
+    if (!m) return Infinity;
+    const n = Number(m[1]);
+    const u = m[2].toLowerCase();
+    const mult = { sec: 1 / 60, s: 1 / 60, min: 1, m: 1, hour: 60, h: 60, day: 1440, d: 1440,
+        week: 10080, w: 10080, month: 43800, mo: 43800, year: 525600, y: 525600 };
+    return n * (mult[u] || Infinity);
+}
+
+router.get("/youtube-channel-videos", async (req, res) => {
+    const creator = String(req.query.creator || "omar").toLowerCase();
+    const channel = YOUTUBE_CHANNELS[creator];
+    if (!channel) {
+        return res.json({ success: true, videos: [], total: 0, source: "no-channel" });
+    }
+
+    // 1) memory cache
+    const now = Date.now();
+    if (youtubeChannelMem.data && now - youtubeChannelMem.at < YOUTUBE_CHANNEL_TTL_MS) {
+        return res.json(youtubeChannelMem.data);
+    }
+    // 2) file cache
+    const cached = readYoutubeChannelCache();
+    if (cached && now - new Date(cached.updatedAt).getTime() < YOUTUBE_CHANNEL_TTL_MS) {
+        youtubeChannelMem = { at: now, data: cached };
+        return res.json(cached);
+    }
+
+    // 3) live scrape — /videos aur /shorts dono tabs
+    try {
+        const axios = require("axios");
+        const headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9"
+        };
+        const [vRes, sRes] = await Promise.allSettled([
+            axios.get(`https://www.youtube.com/${channel.handle}/videos?hl=en&gl=US`, { headers, timeout: 25000 }),
+            axios.get(`https://www.youtube.com/${channel.handle}/shorts?hl=en&gl=US`, { headers, timeout: 25000 })
+        ]);
+
+        let regular = vRes.status === "fulfilled" ? parseRegularVideos(extractYtInitialData(vRes.value.data)) : [];
+        let shorts = sRes.status === "fulfilled" ? parseShortVideos(extractYtInitialData(sRes.value.data)) : [];
+
+        // Regular videos page order = newest first; age-parse se double-sure karo
+        regular.sort((a, b) => ageToMinutes(a.publishedText) - ageToMinutes(b.publishedText));
+
+        const seen = new Set();
+        const merged = [];
+        for (const v of [...regular, ...shorts]) {
+            if (seen.has(v.id)) continue;
+            seen.add(v.id);
+            merged.push({
+                id: v.id,
+                title: v.title || "YouTube Video",
+                thumbnail: `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
+                viewsText: v.viewsText || "",
+                publishedText: v.publishedText || "",
+                duration: v.duration || "",
+                isShort: v.isShort,
+                url: `https://www.youtube.com/watch?v=${v.id}`
+            });
+        }
+
+        if (merged.length === 0) {
+            // Scrape dono tabs se khaali — Frontend apne fallback par jayega
+            return res.json({ success: true, videos: [], total: 0, source: "scrape-empty" });
+        }
+
+        const payload = {
+            success: true,
+            channel: channel.label,
+            videos: merged,
+            total: merged.length,
+            source: "channel-scrape",
+            updatedAt: new Date().toISOString()
+        };
+        writeYoutubeChannelCache(payload);
+        youtubeChannelMem = { at: now, data: payload };
+        console.log(`[yt-channel] ${channel.handle}: ${regular.length} regular + ${shorts.length} shorts = ${merged.length} videos`);
+        return res.json(payload);
+    } catch (err) {
+        console.error("[yt-channel] scrape failed:", err.message);
+        // 4) stale file cache better than nothing (warna frontend fallback)
+        const stale = readYoutubeChannelCache();
+        if (stale) return res.json({ ...stale, stale: true });
+        return res.status(502).json({ success: false, error: "YouTube channel scrape failed" });
+    }
+});
 
 // Map a Mongoose Video document to the shape the frontend expects
 function mapVideoDoc(doc) {
@@ -102,12 +337,6 @@ function mapVideoDoc(doc) {
 
 // =======================
 // GET /tiktok-data
-// Homepage follower + like counts for @omari.to
-// Data is refreshed by cron job (scripts/refreshAccountStats.js) via Apify
-// =======================
-
-// =======================
-// GET /tiktok-data
 // Homepage follower + like counts for @omari.to — LIVE FIRST:
 //   1) live TikTok scrape / mirror (60s cache, no token needed)
 //   2) old cache-file flow (cron/Apify) as fallback
@@ -120,13 +349,15 @@ router.get("/tiktok-data", async (req, res) => {
         const live = await getLiveStats();
         if (live && live.followers && live.likes) {
             let totalViews = live.views || 0;
-            try {
-                const viewStats = await Video.aggregate([
-                    { $match: { webVideoUrl: handleRegex("omari.to"), isActive: true } },
-                    { $group: { _id: null, totalViews: { $sum: "$views" } } }
-                ]);
-                totalViews = (viewStats[0] && viewStats[0].totalViews) || totalViews;
-            } catch (_) { /* DB views are optional — keep live totals */ }
+            if (dbReady()) {
+                try {
+                    const viewStats = await Video.aggregate([
+                        { $match: { webVideoUrl: handleRegex("omari.to"), isActive: true } },
+                        { $group: { _id: null, totalViews: { $sum: "$views" } } }
+                    ]);
+                    totalViews = (viewStats[0] && viewStats[0].totalViews) || totalViews;
+                } catch (_) { /* DB views are optional — keep live totals */ }
+            }
 
             return res.json({
                 followers: live.followers,
@@ -157,11 +388,14 @@ router.get("/tiktok-data", async (req, res) => {
         }
 
         // Return cached stats (refreshed by cron job via scripts/refreshAccountStats.js)
-        const viewStats = await Video.aggregate([
-            { $match: { webVideoUrl: handleRegex("omari.to"), isActive: true } },
-            { $group: { _id: null, totalViews: { $sum: "$views" } } }
-        ]);
-        const totalViews = (viewStats[0] && viewStats[0].totalViews) || 0;
+        let totalViews = 0;
+        if (dbReady()) {
+            const viewStats = await Video.aggregate([
+                { $match: { webVideoUrl: handleRegex("omari.to"), isActive: true } },
+                { $group: { _id: null, totalViews: { $sum: "$views" } } }
+            ]);
+            totalViews = (viewStats[0] && viewStats[0].totalViews) || 0;
+        }
 
         res.json({
             followers: tiktokProfileCache.followers,
@@ -201,11 +435,11 @@ router.get("/tiktok-data", async (req, res) => {
 router.post("/tiktok-data/update", async (req, res) => {
     try {
         const { followers, likes } = req.body;
-
+        
         if (followers === undefined && likes === undefined) {
             return res.status(400).json({ success: false, error: "Provide followers and/or likes" });
         }
-
+        
         if (followers !== undefined && (isNaN(Number(followers)) || Number(followers) < 0)) {
             return res.status(400).json({ success: false, error: "followers must be a positive number" });
         }
@@ -214,13 +448,16 @@ router.post("/tiktok-data/update", async (req, res) => {
         }
 
         const now = Date.now();
-
-        // Get current aggregated views from DB
-        const stats = await Video.aggregate([
-            { $match: { webVideoUrl: handleRegex("omari.to"), isActive: true } },
-            { $group: { _id: null, totalViews: { $sum: "$views" } } }
-        ]);
-        const totalViews = (stats[0] && stats[0].totalViews) || 0;
+        
+        // Get current aggregated views from DB (DB down ho to 0 — hang nahi)
+        let totalViews = 0;
+        if (dbReady()) {
+            const stats = await Video.aggregate([
+                { $match: { webVideoUrl: handleRegex("omari.to"), isActive: true } },
+                { $group: { _id: null, totalViews: { $sum: "$views" } } }
+            ]);
+            totalViews = (stats[0] && stats[0].totalViews) || 0;
+        }
 
         // Update cache
         tiktokProfileCache = {
@@ -232,14 +469,14 @@ router.post("/tiktok-data/update", async (req, res) => {
         };
         writeAccountStatsCache(tiktokProfileCache);
 
-        console.log("[tiktok-data] Manual update:", {
-            followers: tiktokProfileCache.followers,
+        console.log("[tiktok-data] Manual update:", { 
+            followers: tiktokProfileCache.followers, 
             likes: tiktokProfileCache.likes,
-            views: totalViews
+            views: totalViews 
         });
 
-        res.json({
-            success: true,
+        res.json({ 
+            success: true, 
             followers: tiktokProfileCache.followers,
             likes: tiktokProfileCache.likes,
             views: totalViews,
@@ -297,7 +534,7 @@ router.post("/tiktok-sync/trigger", async (req, res) => {
             cwd: __dirname + "/..",
             stdio: "inherit"
         });
-
+        
         syncProcess.on("close", (code) => {
             if (code === 0) {
                 console.log("[Manual Sync] Completed successfully");
@@ -305,7 +542,7 @@ router.post("/tiktok-sync/trigger", async (req, res) => {
                 console.error("[Manual Sync] Failed with code:", code);
             }
         });
-
+        
         res.json({ success: true, message: "Sync triggered in background" });
     } catch (err) {
         console.error("POST /tiktok-sync/trigger error:", err);
@@ -368,7 +605,7 @@ router.get("/tiktok-thumbnail", async (req, res) => {
             $or: [{ videoId: id }, { tiktok_id: id }],
             isActive: true,
             $and: [
-                { $or: [{ platform: "tiktok" }, { platform: { $exists: false } }] }
+                { $or: [ { platform: "tiktok" }, { platform: { $exists: false } } ] }
             ]
         }).lean();
 
@@ -445,7 +682,7 @@ router.get("/tiktok-thumbnail", async (req, res) => {
                 });
 
                 response.data.pipe(res);
-
+                
                 response.data.on("error", (err) => {
                     console.error("[tiktok-thumbnail] Stream error:", err.message);
                     if (!res.headersSent) res.status(500).end();
@@ -483,26 +720,19 @@ router.get("/tiktok-thumbnail", async (req, res) => {
 // =======================
 router.get("/tiktok-upnext", async (req, res) => {
     try {
-        const limit = Math.min(20, Math.max(1, parseInt(req.query.limit) || 8));
-        const exclude = String(req.query.exclude || "").trim();
+        const limit      = Math.min(20, Math.max(1, parseInt(req.query.limit) || 8));
+        const exclude    = String(req.query.exclude    || "").trim();
         const playlistId = String(req.query.playlistId || "").trim();
 
         // Build the allowlist pipeline: match ANY of the allowed accounts
         // Include legacy records without platform field
-        // Filter out audio-only/photo-mode videos
+        // USER FIX: duration>0 / photomode filters hata diye — upnext mein bhi
+        // har video dikhni chahiye, koi gayab nahi.
         const baseMatchStage = {
             isActive: true,
             $and: [
-                { $or: [{ platform: "tiktok" }, { platform: { $exists: false } }] },
-                { $or: ALLOWED_USERNAMES.map(u => ({ webVideoUrl: handleRegex(u) })) },
-                { duration: { $gt: 0 } },
-                {
-                    $or: [
-                        { thumbnail: { $not: /photomode-image/ } },
-                        { thumbnail: { $exists: false } },
-                        { thumbnail: "" }
-                    ]
-                }
+                { $or: [ { platform: "tiktok" }, { platform: { $exists: false } } ] },
+                { $or: ALLOWED_USERNAMES.map(u => ({ webVideoUrl: handleRegex(u) })) }
             ]
         };
 
@@ -512,8 +742,8 @@ router.get("/tiktok-upnext", async (req, res) => {
         if (exclude) {
             matchStage.$and = [
                 ...matchStage.$and,
-                { videoId: { $ne: exclude } },
-                { tiktok_id: { $ne: exclude } }
+                { videoId:    { $ne: exclude } },
+                { tiktok_id:  { $ne: exclude } }
             ];
         }
 
@@ -523,16 +753,16 @@ router.get("/tiktok-upnext", async (req, res) => {
             // Prefer videos from the same playlist first, then fill with others.
             // Use a two-query approach: same-playlist videos first, then random fill.
             const playlistMatchStage = { ...baseMatchStage, playlistIds: playlistId };
-
+            
             const samePlaylist = await Video.aggregate([
                 { $match: playlistMatchStage },
                 { $sample: { size: limit } }
             ]);
-
+            
             if (samePlaylist.length >= limit) {
                 return res.json({ success: true, videos: samePlaylist.map(mapVideoDoc) });
             }
-
+            
             // Fill remaining slots with other allowed videos
             const excludeIds = samePlaylist.map(v => v.videoId);
             const otherMatch = {
@@ -544,7 +774,7 @@ router.get("/tiktok-upnext", async (req, res) => {
                 { $match: otherMatch },
                 { $sample: { size: limit - samePlaylist.length } }
             ]);
-
+            
             const docs = [...samePlaylist, ...remaining];
             return res.json({ success: true, videos: docs.map(mapVideoDoc) });
         } else {
@@ -554,7 +784,7 @@ router.get("/tiktok-upnext", async (req, res) => {
 
         pipeline.push({ $limit: limit });
 
-        const docs = await Video.aggregate(pipeline);
+        const docs   = await Video.aggregate(pipeline);
         const videos = docs.map(mapVideoDoc);
 
         res.json({ success: true, videos });
@@ -603,7 +833,7 @@ router.get("/tiktok-video", async (req, res) => {
             ],
             isActive: true,
             $and: [
-                { $or: [{ platform: "tiktok" }, { platform: { $exists: false } }] }
+                { $or: [ { platform: "tiktok" }, { platform: { $exists: false } } ] }
             ]
         }).lean();
 
@@ -661,7 +891,7 @@ router.get("/tiktok-play", async (req, res) => {
             ],
             isActive: true,
             $and: [
-                { $or: [{ platform: "tiktok" }, { platform: { $exists: false } }] }
+                { $or: [ { platform: "tiktok" }, { platform: { $exists: false } } ] }
             ]
         }).lean();
 
@@ -728,7 +958,7 @@ router.get("/tiktok-video-proxy", async (req, res) => {
             ],
             isActive: true,
             $and: [
-                { $or: [{ platform: "tiktok" }, { platform: { $exists: false } }] }
+                { $or: [ { platform: "tiktok" }, { platform: { $exists: false } } ] }
             ]
         }).lean();
 
@@ -762,7 +992,7 @@ router.get("/tiktok-video-proxy", async (req, res) => {
         // Proxy the video with required headers
         const axios = require("axios");
         const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
-
+        
         const videoRes = await axios.get(url, {
             responseType: "stream",
             headers: {
@@ -794,7 +1024,7 @@ router.get("/tiktok-video-proxy", async (req, res) => {
         }
 
         videoRes.data.pipe(res);
-
+        
         videoRes.data.on("error", (err) => {
             console.error("[tiktok-video-proxy] Stream error:", err.message);
             if (!res.headersSent) {
@@ -829,9 +1059,9 @@ router.get("/tiktok-grid-videos", async (req, res) => {
             playlistId = PLAYLIST_NAME_TO_ID[playlistName] || "";
         }
 
-        const page = Math.max(1, parseInt(req.query.page) || 1);
+        const page  = Math.max(1, parseInt(req.query.page)  || 1);
         const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 100));
-        const skip = (page - 1) * limit;
+        const skip  = (page - 1) * limit;
 
         // Reject unknown usernames at the API level
         if (!ALLOWED_USERNAMES.includes(username)) {
@@ -839,34 +1069,33 @@ router.get("/tiktok-grid-videos", async (req, res) => {
         }
 
         // Base query: allowlist enforced via webVideoUrl
-        // Match platform: "tiktok" OR platform doesn't exist (backward compat)
-        // Filter out audio-only/photo-mode videos
+        // NOTE: yahan pehle DO $or keys likhi thin — JS object mein doosri
+        // $or pehli ko overwrite kar deti thi aur platform filter kho jata
+        // tha. Ab dono filters $and ke andar sahi tarah nest kiye gaye hain.
+        // USER FIX: duration>0 aur photomode filters HATA diye — ye server-side
+        // videos ko grid se gayab kar dete the (duration=0 wali sari videos).
+        // Ab har synced video frontend tak pahunchti hai (sab dikhana hai).
         const baseQuery = {
             isActive: true,
-            $or: [
-                { platform: "tiktok" },
-                { platform: { $exists: false } }
-            ],
             webVideoUrl: handleRegex(username),
-            duration: { $gt: 0 },
-            $or: [
-                { thumbnail: { $not: /photomode-image/ } },
-                { thumbnail: { $exists: false } },
-                { thumbnail: "" }
+            $and: [
+                // platform: "tiktok" OR platform doesn't exist (backward compat)
+                { $or: [
+                    { platform: "tiktok" },
+                    { platform: { $exists: false } }
+                ]}
             ]
         };
 
         let videos = [];
-        let total = 0;
+        let total  = 0;
 
         if (playlistId) {
             // ── Playlist mode: filter by official playlist ID stored in DB ──
             // Only @omari.to has playlists
             if (username !== "omari.to" || !OFFICIAL_PLAYLIST_IDS[playlistId]) {
-                return res.json({
-                    success: true, videos: [], total: 0, hasMore: false,
-                    playlistId, playlistName: ""
-                });
+                return res.json({ success: true, videos: [], total: 0, hasMore: false,
+                    playlistId, playlistName: "" });
             }
 
             const playlistQuery = { ...baseQuery, playlistIds: playlistId };
@@ -875,7 +1104,7 @@ router.get("/tiktok-grid-videos", async (req, res) => {
                 Video.countDocuments(playlistQuery)
             ]);
             videos = docs.map(mapVideoDoc);
-            total = cnt;
+            total  = cnt;
 
             return res.json({
                 success: true,
@@ -893,7 +1122,7 @@ router.get("/tiktok-grid-videos", async (req, res) => {
             Video.countDocuments(baseQuery)
         ]);
         videos = docs.map(mapVideoDoc);
-        total = cnt;
+        total  = cnt;
 
         res.json({
             success: true,
@@ -915,26 +1144,18 @@ router.get("/tiktok-grid-videos", async (req, res) => {
 // =======================
 router.get("/tiktok-all-videos", async (req, res) => {
     try {
-        const page = Math.max(1, parseInt(req.query.page) || 1);
+        const page  = Math.max(1, parseInt(req.query.page)  || 1);
         const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 100));
-        const skip = (page - 1) * limit;
+        const skip  = (page - 1) * limit;
 
         // Build query matching ANY allowed creator
         // Match platform: "tiktok" OR platform doesn't exist (backward compat)
-        // Filter out audio-only/photo-mode videos
+        // USER FIX: duration>0 / photomode filters hata diye — sab videos dikhein.
         const matchStage = {
             isActive: true,
             $and: [
-                { $or: [{ platform: "tiktok" }, { platform: { $exists: false } }] },
-                { $or: ALLOWED_USERNAMES.map(u => ({ webVideoUrl: handleRegex(u) })) },
-                { duration: { $gt: 0 } },
-                {
-                    $or: [
-                        { thumbnail: { $not: /photomode-image/ } },
-                        { thumbnail: { $exists: false } },
-                        { thumbnail: "" }
-                    ]
-                }
+                { $or: [ { platform: "tiktok" }, { platform: { $exists: false } } ] },
+                { $or: ALLOWED_USERNAMES.map(u => ({ webVideoUrl: handleRegex(u) })) }
             ]
         };
 
@@ -963,14 +1184,17 @@ router.get("/tiktok-all-videos", async (req, res) => {
 // =======================
 router.get("/youtube-videos", async (req, res) => {
     try {
-        const page = Math.max(1, parseInt(req.query.page) || 1);
+        const page  = Math.max(1, parseInt(req.query.page)  || 1);
         const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 100));
-        const skip = (page - 1) * limit;
-        const type = String(req.query.type || "").toLowerCase(); // "all", "videos", "shorts"
+        const skip  = (page - 1) * limit;
+        const type  = String(req.query.type || "").toLowerCase(); // "all", "videos", "shorts"
 
         const matchStage = {
             isActive: true,
-            platform: "youtube"
+            platform: "youtube",
+            // CREATOR ALLOWLIST — sirf Omarito / Dylan / Sufiya ki YouTube videos
+            // return hongi. Random channels ki videos kabhi response mein nahi jayengi.
+            ...youtubeCreatorMatchStage()
         };
 
         if (type === "videos") {
@@ -995,6 +1219,66 @@ router.get("/youtube-videos", async (req, res) => {
     } catch (err) {
         console.error("GET /youtube-videos error:", err);
         res.status(500).json({ success: false, error: "Failed to fetch YouTube videos" });
+    }
+});
+
+// =======================
+// GET /youtube-video-details
+// SERVER-SIDE proxy for the YouTube Data API "videos.list" call.
+// SECURITY: YouTube API key sirf backend ke paas rehti hai (.env YOUTUBE_API_KEY).
+// Frontend kabhi key nahi dekhta — pehle videos.html mein key hardcoded thi
+// jo public ho chuki thi; ab frontend is endpoint ko call karta hai.
+// Query: ?ids=id1,id2,... (max 50 per YouTube API limit)
+// Response: YouTube API ka { items: [...] } shape hi pass-through hota hai
+// taake frontend ka existing rendering code bilkul na badalna pare.
+// =======================
+router.get("/youtube-video-details", async (req, res) => {
+    try {
+        const idsRaw = String(req.query.ids || "").trim();
+        if (!idsRaw) return res.status(400).json({ success: false, error: "Missing ids" });
+
+        // Sirf valid YouTube video IDs allow karo (11-char safe charset),
+        // comma-separated, max 50 — injection/abuse se bachao.
+        const ids = idsRaw
+            .split(",")
+            .map(s => s.trim())
+            .filter(s => /^[A-Za-z0-9_-]{6,20}$/.test(s))
+            .slice(0, 50);
+
+        if (ids.length === 0) {
+            return res.status(400).json({ success: false, error: "No valid video ids" });
+        }
+
+        const key = process.env.YOUTUBE_API_KEY;
+        if (!key) {
+            console.error("[youtube-video-details] YOUTUBE_API_KEY not set in .env");
+            // 503 -> frontend apne existing manual-fallback par chala jayega
+            return res.status(503).json({ success: false, error: "YOUTUBE_API_KEY not configured" });
+        }
+
+        const axios = require("axios");
+        const ytRes = await axios.get(
+            "https://www.googleapis.com/youtube/v3/videos",
+            {
+                params: {
+                    part: "snippet,contentDetails,statistics",
+                    id: ids.join(","),
+                    key
+                },
+                timeout: 12000
+            }
+        );
+
+        // Pass-through: { items: [...] } — same shape jo pehle frontend
+        // directly YouTube API se leta tha.
+        res.json(ytRes.data || { items: [] });
+    } catch (err) {
+        console.error("GET /youtube-video-details error:", err.message);
+        // YouTube ghalat key/quota par 4xx deta hai — frontend fallback chalega
+        res.status(err.response && err.response.status ? err.response.status : 500).json({
+            success: false,
+            error: "Failed to fetch YouTube video details"
+        });
     }
 });
 
@@ -1032,7 +1316,7 @@ router.get("/youtube-video", async (req, res) => {
 router.get("/notifications", async (req, res) => {
     try {
         const limit = Math.min(20, Math.max(1, parseInt(req.query.limit) || 10));
-
+        
         // Build the allowlist pipeline: match ANY of the allowed accounts for TikTok
         // Also include YouTube videos
         const tiktokMatch = {
@@ -1040,23 +1324,25 @@ router.get("/notifications", async (req, res) => {
             platform: "tiktok",
             $or: ALLOWED_USERNAMES.map(u => ({ webVideoUrl: handleRegex(u) }))
         };
-
+        
         const youtubeMatch = {
             isActive: true,
-            platform: "youtube"
+            platform: "youtube",
+            // CREATOR ALLOWLIST — notifications mein bhi sirf allowed creators
+            ...youtubeCreatorMatchStage()
         };
-
+        
         // Fetch both TikTok and YouTube videos, sorted by createTime
         const [tiktokDocs, youtubeDocs] = await Promise.all([
             Video.find(tiktokMatch).sort({ createTime: -1 }).limit(limit).lean(),
             Video.find(youtubeMatch).sort({ createTime: -1 }).limit(limit).lean()
         ]);
-
+        
         // Combine and sort by createTime descending
         const allDocs = [...tiktokDocs, ...youtubeDocs]
             .sort((a, b) => new Date(b.createTime) - new Date(a.createTime))
             .slice(0, limit);
-
+        
         const notifications = allDocs.map(doc => ({
             videoId: doc.videoId || doc.tiktok_id,
             creator: doc.creator,
@@ -1067,7 +1353,7 @@ router.get("/notifications", async (req, res) => {
             platform: doc.platform || 'tiktok',
             creatorAvatar: doc.avatar
         }));
-
+        
         res.json({ success: true, notifications });
     } catch (err) {
         console.error("GET /notifications error:", err);
@@ -1082,7 +1368,7 @@ router.get("/notifications", async (req, res) => {
 router.get("/latest-videos", async (req, res) => {
     try {
         const limit = Math.min(10, Math.max(1, parseInt(req.query.limit) || 10));
-
+        
         // Only fetch from official Omari.to TikTok account - NO YouTube, NO other creators
         // Match platform: "tiktok" OR platform doesn't exist (backward compat)
         const tiktokMatch = {
@@ -1093,11 +1379,11 @@ router.get("/latest-videos", async (req, res) => {
             ],
             webVideoUrl: handleRegex("omari.to")
         };
-
+        
         const tiktokDocs = await Video.find(tiktokMatch).sort({ createTime: -1 }).limit(limit).lean();
-
+        
         const videos = tiktokDocs.map(mapVideoDoc);
-
+        
         res.json({ success: true, videos });
     } catch (err) {
         console.error("GET /latest-videos error:", err);

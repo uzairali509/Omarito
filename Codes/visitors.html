@@ -20,6 +20,13 @@
             margin-bottom: 4px;
         }
         .sub { color: #888; font-size: 13px; margin-bottom: 18px; }
+        .summary { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+        .stat {
+            background: #151515; border: 1px solid rgba(217,189,120,0.25);
+            border-radius: 10px; padding: 10px 16px; min-width: 130px;
+        }
+        .stat b { display: block; font-size: 20px; color: #D9BD78; }
+        .stat span { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.5px; }
         .toolbar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; align-items: center; }
         .toolbar input {
             background: #151515; border: 1px solid rgba(217,189,120,0.35); color: #fff;
@@ -41,6 +48,7 @@
         }
         td { padding: 9px 12px; border-top: 1px solid rgba(255,255,255,0.05); white-space: nowrap; }
         tr:hover td { background: rgba(217,189,120,0.04); }
+        tr.loginrow td { background: rgba(217,189,120,0.06); }
         .badge {
             display: inline-block; padding: 2px 8px; border-radius: 20px; font-size: 10.5px; font-weight: 700;
         }
@@ -51,16 +59,23 @@
         .muted { color: #666; }
         a.map { color: #7fb3ff; text-decoration: none; }
         .ua { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+        @media (max-width: 640px) {
+            body { padding: 14px; }
+            .toolbar input { min-width: 0; flex: 1; }
+        }
     </style>
 </head>
 <body>
     <h1>Visitor / Login Logs</h1>
     <p class="sub">Har login aur visit ki: ID, user, IP, city, country, latitude, longitude, altitude, timezone, device — sab kuch. MAC address browser deta hi nahi (impossible), isliye woh column nahi hai.</p>
 
+    <div class="summary" id="summary"></div>
+
     <div class="toolbar">
         <input type="password" id="keyInput" placeholder="Admin key (default: omarito-admin-2026)">
         <button onclick="loadLogs()">Load Logs</button>
         <button class="ghost" onclick="refresh()">Refresh</button>
+        <input type="text" id="searchInput" placeholder="Search: naam / email / IP / city / reason..." style="min-width:230px;">
         <label style="font-size:13px;color:#888;">
             <input type="checkbox" id="autoRefresh"> Auto refresh (10s)
         </label>
@@ -92,6 +107,18 @@
         var countLbl = document.getElementById('countLbl');
         var keyInput = document.getElementById('keyInput');
         var autoBox = document.getElementById('autoRefresh');
+        var searchInput = document.getElementById('searchInput');
+        var summaryEl = document.getElementById('summary');
+
+        // API_BASE — backend port 3000 par hai to relative, warna absolute.
+        // (visitors.html kahin se bhi khole — file:// ya kisi aur port se —
+        //  fetch hamesha sahi backend ko jayega. Pehle RELATIVE tha jo sirf
+        //  backend se serve hone par chalta tha.)
+        var API_BASE = (window.location.port === "3000") ? "" : "http://localhost:3000";
+
+        // Sari logs yahan cache hoti hain — search filter isi par chalta hai
+        var allLogs = [];
+        var autoTimer = null;
 
         // Key localStorage mein yaad rakho
         var savedKey = '';
@@ -99,8 +126,20 @@
         if (savedKey) { keyInput.value = savedKey; loadLogs(); }
 
         keyInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') loadLogs(); });
+        searchInput.addEventListener('input', function () { render(allLogs); });
+
+        // Auto-refresh FIX: pehle har checkbox change par naya interval ban
+        // raha tha (purana chalta rehta tha — intervals stack ho jate the).
+        // Ab sirf EK timer hai, change par clear karke dobara banate hain.
         autoBox.addEventListener('change', function () {
-            if (autoBox.checked) { refresh(); var t = setInterval(function () { if (autoBox.checked) refresh(); else clearInterval(t); }, 10000); }
+            if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+            if (autoBox.checked) {
+                refresh();
+                autoTimer = setInterval(function () {
+                    if (autoBox.checked) refresh();
+                    else { clearInterval(autoTimer); autoTimer = null; }
+                }, 10000);
+            }
         });
 
         function esc(s) {
@@ -109,57 +148,100 @@
             });
         }
 
+        function deviceShort(ua) {
+            ua = String(ua || '');
+            var os = /Windows/i.test(ua) ? 'Windows' : /Android/i.test(ua) ? 'Android'
+                : /iPhone|iPad|iOS/i.test(ua) ? 'iOS' : /Mac OS X/i.test(ua) ? 'Mac'
+                : /Linux/i.test(ua) ? 'Linux' : '—';
+            var br = /Edg\//i.test(ua) ? 'Edge' : /OPR\//i.test(ua) ? 'Opera' : /Chrome\//i.test(ua) ? 'Chrome'
+                : /Firefox\//i.test(ua) ? 'Firefox' : /Safari\//i.test(ua) ? 'Safari' : '—';
+            return os + ' · ' + br;
+        }
+
+        function summary(logs) {
+            var logins = logs.filter(function (l) { return l.reason === 'login'; }).length;
+            var ips = {};
+            logs.forEach(function (l) { if (l.ip) ips[l.ip] = 1; });
+            var today = new Date().toDateString();
+            var todayCount = logs.filter(function (l) {
+                return l.createdAt && new Date(l.createdAt).toDateString() === today;
+            }).length;
+            summaryEl.innerHTML =
+                '<div class="stat"><b>' + logs.length + '</b><span>Total logs</span></div>' +
+                '<div class="stat"><b>' + logins + '</b><span>Logins</span></div>' +
+                '<div class="stat"><b>' + (logs.length - logins) + '</b><span>Visits</span></div>' +
+                '<div class="stat"><b>' + todayCount + '</b><span>Aaj</span></div>' +
+                '<div class="stat"><b>' + Object.keys(ips).length + '</b><span>Unique IPs</span></div>';
+        }
+
+        function render(logs) {
+            summary(logs);
+            if (!logs.length) {
+                tbody.innerHTML = '<tr><td colspan="18" class="muted" style="text-align:center;padding:30px;">Abhi koi log nahi — koi login/page visit pe yahan aayega</td></tr>';
+                return;
+            }
+            var q = (searchInput.value || '').toLowerCase().trim();
+            var filtered = !q ? logs : logs.filter(function (l) {
+                var hay = [l.username, l.email, l.ip, l.city, l.region, l.country, l.reason,
+                           l.userAgent, l.timezone, l.page].join(' ').toLowerCase();
+                return hay.indexOf(q) !== -1;
+            });
+            countLbl.textContent = filtered.length + ' / ' + logs.length + ' logs';
+            if (!filtered.length) {
+                tbody.innerHTML = '<tr><td colspan="18" class="muted" style="text-align:center;padding:30px;">Is search par kuch nahi mila</td></tr>';
+                return;
+            }
+            tbody.innerHTML = filtered.map(function (l, i) {
+                var time = l.createdAt ? new Date(l.createdAt).toLocaleString() : '—';
+                var user = l.username || (l.userId ? String(l.userId) : '—');
+                var hasCoords = l.latitude != null && l.longitude != null;
+                var coords = hasCoords ? (l.latitude.toFixed(5) + ', ' + l.longitude.toFixed(5)) : '—';
+                var mapLink = hasCoords
+                    ? ' <a class="map" target="_blank" href="https://maps.google.com/?q=' + l.latitude + ',' + l.longitude + '">map</a>'
+                    : '';
+                var alt = (l.altitude != null ? l.altitude + ' m' : '—');
+                var acc = (l.accuracy != null ? '±' + Math.round(l.accuracy) + ' m' : '—');
+                var isLogin = l.reason === 'login';
+                return '<tr' + (isLogin ? ' class="loginrow"' : '') + '>'
+                    + '<td class="muted">' + (i + 1) + '</td>'
+                    + '<td>' + esc(time) + '</td>'
+                    + '<td><span class="badge ' + esc(l.reason || 'visit') + '">' + esc(l.reason || 'visit') + '</span></td>'
+                    + '<td>' + esc(user) + '</td>'
+                    + '<td>' + esc(l.email || '—') + '</td>'
+                    + '<td>' + esc(l.ip || '—') + '</td>'
+                    + '<td>' + esc(l.city || '—') + '</td>'
+                    + '<td>' + esc(l.region || '—') + '</td>'
+                    + '<td>' + esc(l.country || '—') + '</td>'
+                    + '<td>' + coords + mapLink + '</td>'
+                    + '<td>' + (hasCoords ? l.longitude.toFixed(5) : '—') + '</td>'
+                    + '<td>' + alt + '</td>'
+                    + '<td>' + acc + '</td>'
+                    + '<td><span class="badge ' + esc(l.geoSource || 'none') + '">' + esc(l.geoSource || 'none') + '</span></td>'
+                    + '<td>' + esc(l.timezone || '—') + '</td>'
+                    + '<td>' + esc(l.screen || '—') + '</td>'
+                    + '<td>' + esc(l.language || '—') + '</td>'
+                    + '<td class="ua" title="' + esc(l.userAgent) + '">' + esc(deviceShort(l.userAgent)) + '</td>'
+                    + '</tr>';
+            }).join('');
+        }
+
         async function loadLogs() {
             var key = keyInput.value.trim();
             if (!key) { msg.textContent = 'Admin key daalo pehle.'; return; }
             try { localStorage.setItem('omarito_admin_key', key); } catch (e) { }
             msg.textContent = 'Loading...';
             try {
-                var res = await fetch('/api/track/logins?key=' + encodeURIComponent(key) + '&limit=500');
+                var res = await fetch(API_BASE + '/api/track/logins?key=' + encodeURIComponent(key) + '&limit=500');
                 var data = await res.json();
                 if (!data.success) {
                     msg.textContent = data.error || 'Load failed';
                     return;
                 }
                 msg.textContent = '';
-                countLbl.textContent = data.count + ' logs';
-                if (!data.logs.length) {
-                    tbody.innerHTML = '<tr><td colspan="18" class="muted" style="text-align:center;padding:30px;">Abhi koi log nahi — koi login/page visit pe yahan aayega</td></tr>';
-                    return;
-                }
-                tbody.innerHTML = data.logs.map(function (l, i) {
-                    var time = l.createdAt ? new Date(l.createdAt).toLocaleString() : '—';
-                    var user = l.username || (l.userId ? String(l.userId) : '—');
-                    var hasCoords = l.latitude != null && l.longitude != null;
-                    var coords = hasCoords ? (l.latitude.toFixed(5) + ', ' + l.longitude.toFixed(5)) : '—';
-                    var mapLink = hasCoords
-                        ? ' <a class="map" target="_blank" href="https://maps.google.com/?q=' + l.latitude + ',' + l.longitude + '">map</a>'
-                        : '';
-                    var alt = (l.altitude != null ? l.altitude + ' m' : '—');
-                    var acc = (l.accuracy != null ? '±' + Math.round(l.accuracy) + ' m' : '—');
-                    return '<tr>'
-                        + '<td class="muted">' + (i + 1) + '</td>'
-                        + '<td>' + esc(time) + '</td>'
-                        + '<td><span class="badge ' + esc(l.reason) + '">' + esc(l.reason || 'visit') + '</span></td>'
-                        + '<td>' + esc(user) + '</td>'
-                        + '<td>' + esc(l.email || '—') + '</td>'
-                        + '<td>' + esc(l.ip || '—') + '</td>'
-                        + '<td>' + esc(l.city || '—') + '</td>'
-                        + '<td>' + esc(l.region || '—') + '</td>'
-                        + '<td>' + esc(l.country || '—') + '</td>'
-                        + '<td>' + coords + mapLink + '</td>'
-                        + '<td>' + (hasCoords ? l.longitude.toFixed(5) : '—') + '</td>'
-                        + '<td>' + alt + '</td>'
-                        + '<td>' + acc + '</td>'
-                        + '<td><span class="badge ' + esc(l.geoSource || 'none') + '">' + esc(l.geoSource || 'none') + '</span></td>'
-                        + '<td>' + esc(l.timezone || '—') + '</td>'
-                        + '<td>' + esc(l.screen || '—') + '</td>'
-                        + '<td>' + esc(l.language || '—') + '</td>'
-                        + '<td class="ua" title="' + esc(l.userAgent) + '">' + esc((l.userAgent || '—').slice(0, 60)) + '</td>'
-                        + '</tr>';
-                }).join('');
+                allLogs = data.logs || [];
+                render(allLogs);
             } catch (err) {
-                msg.textContent = 'Network error: ' + err.message;
+                msg.textContent = 'Network error: ' + err.message + ' (backend chal raha hai? port 3000?)';
             }
         }
 

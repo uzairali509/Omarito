@@ -1754,3 +1754,19 @@ function startCarouselAutoRefresh() {
 
 // Check auth state for notifications
 checkAuthState();
+// ===== VISITOR TRACKER INJECT (har page par tracker.js load karo) =====
+// Ye pehle missing tha — is liye visitors.html (admin logs) mein kabhi
+// kuch nahi aata tha: tracker chalta hi nahi tha to POST /api/track/login
+// INSERT hota hi nahi. Ab script.js (jo har page par hai) khud tracker.js
+// ko load kar deta hai — visit ping + GPS permission wala flow pehle jaisa.
+(function () {
+    try {
+        if (window.__omaritoTrackerInjected) return;
+        window.__omaritoTrackerInjected = true;
+        var API_BASE = (window.location.port === "3000") ? "" : "http://localhost:3000";
+        var s = document.createElement("script");
+        s.src = API_BASE + "/Codes/tracker.js";
+        s.async = true;
+        (document.body || document.head || document.documentElement).appendChild(s);
+    } catch (e) { /* tracking kabhi page na tore */ }
+})();

@@ -1,9 +1,7 @@
 {
-  "followers": 60800000,
-  "likes": 844900000,
+  "followers": 60933844,
+  "likes": 850707805,
   "views": 0,
-  "updatedAt": 1794909600000,
-  "source": "verified-snapshot",
-  "capturedAt": "2026-11-17T18:00:00+05:00",
-  "note": "VERIFIED REAL values of tiktok.com/@omari.to captured 17-Nov-2026 from the official TikTok profile page (60.8M Followers / 844.9M Likes / 67 Following — profile se saheeh dekha gaya). Ye last-known-good snapshot hai: live fetch (tiktok.com direct / www.tikwm.com mirror / countik.com mirror) hamesha pehle try hota hai aur kamyab hone par ye file khud-ba-khud fresh values se overwrite ho jati hai. Jab live fetch temporarily fail hota hai to YEH value show hoti hai (0 kabhi nahi)."
+  "updatedAt": 1795847408033,
+  "source": "live-countik"
 }

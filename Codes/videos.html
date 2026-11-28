@@ -969,15 +969,10 @@
         );
 
         function buildShortsCard(video) {
-            // Skip audio-only / photo-mode TikTok posts (no playable video)
-            // Actual audio-only posts have duration=0, photo-mode thumbnails, or mime_type=audio_mp4 in playUrl
-            // Empty playUrl is OK - it will be fetched on-demand via /tiktok-play when user clicks
-            const isAudioOnly = !video.duration || video.duration === 0 || (video.thumbnail && video.thumbnail.includes('photomode-image')) || (video.playUrl && video.playUrl.includes('mime_type=audio_mp4'));
-            if (isAudioOnly) {
-                console.log('[Filter] Skipping audio-only/photo-mode video:', video.id);
-                return null;
-            }
-            
+            // USER REQUEST: sab videos dikhani hain — audio-only/photo-mode wali
+            // ko skip NAHI karte. Pehle ye filter duration=0 wali videos ko
+            // chupchap hata deta tha jisse kuch TikTok videos gayab ho jati thin.
+            // Play click par /tiktok-play on-demand URL fetch karta hai.
             const card = document.createElement("div");
             card.className = "card";
 
@@ -1343,15 +1338,32 @@
                 hour: 60, hr: 60, h: 60, day: 1440, d: 1440, week: 10080, w: 10080,
                 month: 43800, mo: 43800, months: 43800, year: 525600, y: 525600, years: 525600 }[u];
             if (!mins) return null;
-            return new Date(Date.now() - n * mins * 60000).getFullYear();
+            return saneYear(new Date(Date.now() - n * mins * 60000).getFullYear());
         }
 
-        // (D) TikTok ka exact year DB createTime se (asli upload date)
+        // (D) TikTok ka exact year DB createTime se (asli upload date).
+        //     SAB formats handle: Date-ISO string, unix SECONDS number/string,
+        //     milliseconds number — warna purani synced videos ka year null
+        //     aata tha aur wo By Year view se GAYAB ho jati thin.
         function tiktokYear(video) {
-            if (!video.createTime) return null;
-            const d = new Date(video.createTime);
-            return isNaN(d.getTime()) ? null : d.getFullYear();
+            const ct = video.createTime;
+            if (!ct) return null;
+            // Number: unix seconds (< 10^12) ya milliseconds
+            if (typeof ct === "number" || (typeof ct === "string" && /^\d{9,13}$/.test(ct.trim()))) {
+                let n = Number(ct);
+                if (n < 1e12) n *= 1000;            // seconds → ms
+                const dn = new Date(n);
+                return isNaN(dn.getTime()) ? null : saneYear(dn.getFullYear());
+            }
+            // ISO/date string
+            const d = new Date(ct);
+            return isNaN(d.getTime()) ? null : saneYear(d.getFullYear());
         }
+
+        // SAFETY: TikTok 2016 se pehle ka platform hai — 2010 se purana year
+        // matlab ghalat date cast hui hai (unix-seconds → 1970 wala case).
+        // Aisi videos "Purani Videos" section mein chali jati hain, gayab nahi hotin.
+        function saneYear(y) { return (y && y >= 2010 && y <= new Date().getFullYear() + 1) ? y : null; }
 
         // (E) Tab UI switch helper — 4 sections me se sirf ek zinda
         function switchTab(btnId, sectionId) {
@@ -1376,32 +1388,34 @@
 
             const { tiktokVideos, youtubeVideos } = await fetchCreatorVideos();
 
-            // Year → {tiktok: [], youtube: []}
+            // Year → {tiktok: [], youtube: []} — jis video ka year na mile wo
+            // yearless bucket mein jayegi (sab kuch dikhana hai, kuch chhupana nahi)
             const byYear = new Map();
             const bump = (y) => { if (!byYear.has(y)) byYear.set(y, { tiktok: [], youtube: [] }); return byYear.get(y); };
+            const yearless = { tiktok: [], youtube: [] };
             tiktokVideos.forEach(v => {
                 const y = tiktokYear(v);
-                if (y) bump(y).tiktok.push(v);
+                if (y) bump(y).tiktok.push(v); else yearless.tiktok.push(v);
             });
             youtubeVideos.forEach(v => {
                 const y = youtubeYear(v);
-                if (y) bump(y).youtube.push(v);
+                if (y) bump(y).youtube.push(v); else yearless.youtube.push(v);
             });
 
             // Newest year first
             const years = [...byYear.keys()].sort((a, b) => b - a);
-            if (years.length === 0) {
+            if (years.length === 0 && yearless.tiktok.length + yearless.youtube.length === 0) {
                 wrap.innerHTML = `<div class="group-empty-note">Is account ki videos abhi sync nahi huin — Shorts tab se Refresh/Sync chalayen.</div>`;
                 return;
             }
 
-            wrap.innerHTML = "";
-            years.forEach(y => {
-                const group = byYear.get(y);
+            const addSection = (label, group, yKey) => {
                 const total = group.tiktok.length + group.youtube.length;
+                if (total === 0) return;
                 const heading = document.createElement("h2");
                 heading.className = "year-heading";
-                heading.innerHTML = `<span>${y}</span><span class="year-count">${total} video${total > 1 ? "s" : ""}</span><span class="year-line"></span>`;
+                heading.innerHTML = `<span>${label}</span><span class="year-count">${total} video${total > 1 ? "s" : ""}</span><span class="year-line"></span>`;
+                heading.dataset.year = yKey;
                 wrap.appendChild(heading);
 
                 const grid = document.createElement("div");
@@ -1409,7 +1423,12 @@
                 group.youtube.forEach(item => grid.appendChild(buildYouTubeCard(item)));
                 group.tiktok.forEach(v => { const c = buildShortsCard(v); if (c) grid.appendChild(c); });
                 wrap.appendChild(grid);
-            });
+            };
+
+            wrap.innerHTML = "";
+            years.forEach(y => addSection(y, byYear.get(y), y));
+            // Year na mile wali videos bhi sab se neeche SHOW hongi
+            addSection("Purani Videos (year nahi mili)", yearless, "yearless");
         }
 
         // (G) EVENTS list — keyword matching REAL video title/description/hashtags

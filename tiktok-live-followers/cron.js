@@ -37,7 +37,11 @@ cron.schedule(SYNC_CRON_PATTERN, () => {
 });
 
 // Account statistics refresh (followers, likes) for @omari.to
-const ACCOUNT_STATS_REFRESH_HOURS = parseInt(process.env.ACCOUNT_STATS_REFRESH_INTERVAL_HOURS || "6", 10);
+// Account statistics refresh (followers, likes) for @omari.to
+// USER FIX: pehle 6 ghantay tha — website ke stats usi darmiyan purani
+// reh jati thin. Ab har 1 ghantay cache file refresh hoti hai (live fetch
+// har request par already chalta hai — ye sirf belt-and-braces hai).
+const ACCOUNT_STATS_REFRESH_HOURS = parseInt(process.env.ACCOUNT_STATS_REFRESH_INTERVAL_HOURS || "1", 10);
 const ACCOUNT_STATS_CRON = `0 */${ACCOUNT_STATS_REFRESH_HOURS} * * *`;
 
 console.log(`📊 Account stats refresh interval: ${ACCOUNT_STATS_REFRESH_HOURS} hours`);
